@@ -40,6 +40,8 @@ const sizeFromVec = (v) => ({ l: vec(v).y, w: vec(v).x, h: vec(v).z });
 const copySize = (s) => ({ l: s.l, w: s.w, h: s.h });
 const sceneSize = (s) => ({ x: s.w, y: s.l, z: s.h });
 
+const DEFAULT_FOV_EXTENSION_M = 1.2;
+
 // Viewer-only label placement, stored on the object the label belongs to.
 // size.l is the label width (local X), size.w its height (local Y).
 function makeLabelConfig(pos, rot, size) {
@@ -60,6 +62,9 @@ function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w
     fovAlong,
     fovAcross,
     distance: 1.0,
+    // Length of the visible FOV pyramid from the camera, in metres. The
+    // footprint stays at `distance`; this controls how far the frustum extends.
+    fovExtension: DEFAULT_FOV_EXTENSION_M,
     trigger_anchor: triggers.anchor ?? 'off',
     trigger_offset: triggers.offset ?? 0,
   };
@@ -224,6 +229,7 @@ function migrateLegacyCamera(target, stored) {
     fovAlong: legacy.fovAlong ?? first.fovAlong,
     fovAcross: legacy.fovAcross ?? first.fovAcross,
     distance: legacy.distance ?? first.distance,
+    fovExtension: legacy.fovExtension ?? legacy.fov_extension_m ?? first.fovExtension,
   };
 }
 
@@ -236,6 +242,18 @@ function migrateCameraTriggers(target) {
       cam.trigger_anchor = isSide ? 'middle' : 'off';
     }
     if (!Number.isFinite(cam.trigger_offset)) cam.trigger_offset = 0;
+  }
+}
+
+// Older setups have no FOV extension. Use the new default and never let the
+// pyramid end before the footprint plane.
+function migrateCameraFovExtension(target) {
+  for (const cam of target.cameras || []) {
+    const value = Number(cam.fovExtension);
+    const distance = Math.max(0.01, Number(cam.distance) || 0.01);
+    cam.fovExtension = Number.isFinite(value) && value > 0
+      ? Math.max(value, distance)
+      : DEFAULT_FOV_EXTENSION_M;
   }
 }
 
@@ -312,6 +330,7 @@ const storedCurrent = readStored(STORAGE_KEYS.current);
 mergeConfig(defaults, storedDefaults);
 migrateLegacyCamera(defaults, storedDefaults);
 migrateCameraTriggers(defaults);
+migrateCameraFovExtension(defaults);
 migrateSideTriggerOffset(defaults);
 migrateSideCameraView(defaults);
 migrateObjectLabels(defaults, storedDefaults);
@@ -319,6 +338,7 @@ mergeConfig(config, defaults);
 mergeConfig(config, storedCurrent);
 migrateLegacyCamera(config, storedCurrent);
 migrateCameraTriggers(config);
+migrateCameraFovExtension(config);
 migrateSideTriggerOffset(config);
 migrateSideCameraView(config);
 migrateObjectLabels(config, storedCurrent);
@@ -777,20 +797,14 @@ const demoCam = new THREE.PerspectiveCamera(33.4, 0.667, 0.02, 8);
 const camHelper = new THREE.CameraHelper(demoCam);
 scene.add(camHelper);
 
+const FOV_COLOR = 0xffd54a;
+const FOV_TRIGGER_COLOR = 0xff3b3b;
 const footprint = new THREE.LineLoop(
   new THREE.BufferGeometry(),
-  new THREE.LineBasicMaterial({ color: 0xffd54a })
+  new THREE.LineBasicMaterial({ color: FOV_COLOR })
 );
 scene.add(footprint);
-
-// Center of the selected camera's FOV. Turns red once that camera has captured
-// a trigger, so the acquisition line is obvious in the 3D view.
-const fovCenterLine = new THREE.Line(
-  new THREE.BufferGeometry(),
-  new THREE.LineBasicMaterial({ color: 0xff4d4d })
-);
-fovCenterLine.visible = false;
-scene.add(fovCenterLine);
+let fovFlashing = false;
 
 // ---------------------------------------------------------------------------
 // Scale + sink + labels
@@ -849,15 +863,14 @@ function updateFootprint() {
     center.clone().addScaledVector(right, -hw).addScaledVector(up, hh),
   ];
   footprint.geometry.setFromPoints(pts);
-  fovCenterLine.geometry.setFromPoints([
-    center.clone().addScaledVector(up, -hh),
-    center.clone().addScaledVector(up, hh),
-  ]);
-  fovCenterLine.visible = footprint.visible && latestLabelImages.has(cam.id);
 }
 
 function configureDemoCam(cam) {
   const distance = Math.max(0.01, cam.distance);
+  const extension = Math.max(
+    distance + 0.01,
+    Number(cam.fovExtension) || DEFAULT_FOV_EXTENSION_M,
+  );
   const along = Math.max(0.01, cam.fovAlong);
   const across = Math.max(0.01, cam.fovAcross);
   demoCam.position.set(cam.pos.x, cam.pos.y, cam.pos.z);
@@ -865,7 +878,9 @@ function configureDemoCam(cam) {
   demoCam.fov = rad(2 * Math.atan((along / 2) / distance));
   demoCam.aspect = across / along;
   demoCam.near = 0.02;
-  demoCam.far = Math.max(distance * 1.25 + 0.25, config.conveyor.size.l + 1.0);
+  // The helper frustum ends at the editable extension, so the yellow pyramid
+  // visibly grows/shrinks with FOV ext m. The footprint stays at `distance`.
+  demoCam.far = extension;
   demoCam.updateProjectionMatrix();
   demoCam.updateMatrixWorld(true);
 }
@@ -979,6 +994,7 @@ function sceneConfigFromEditor(options = {}) {
     fov_y_m: primary.fovAlong,
     fov_x_m: primary.fovAcross,
     fov_distance: primary.distance,
+    fov_extension_m: primary.fovExtension,
     cameras: c.cameras.map((cam) => ({
       id: cam.id,
       name: String(cam.name ?? ''),
@@ -988,6 +1004,7 @@ function sceneConfigFromEditor(options = {}) {
       fov_y_m: cam.fovAlong,
       fov_x_m: cam.fovAcross,
       fov_distance: cam.distance,
+      fov_extension_m: cam.fovExtension,
       trigger_anchor: String(cam.trigger_anchor ?? 'off'),
       trigger_offset: Number(cam.trigger_offset) || 0,
     })),
@@ -1076,6 +1093,7 @@ function applyCameraConfig(cam, wire) {
   cam.fovAlong = wire.fov_y_m ?? wire.fovAlong ?? cam.fovAlong;
   cam.fovAcross = wire.fov_x_m ?? wire.fovAcross ?? cam.fovAcross;
   cam.distance = wire.fov_distance ?? wire.distance ?? cam.distance;
+  cam.fovExtension = wire.fov_extension_m ?? wire.fovExtension ?? cam.fovExtension;
   const anchor = String(wire.trigger_anchor ?? cam.trigger_anchor ?? 'off').trim().toLowerCase();
   cam.trigger_anchor = ['off', 'middle', 'begin', 'end'].includes(anchor) ? anchor : 'off';
   cam.trigger_offset = Number.isFinite(wire.trigger_offset)
@@ -1240,6 +1258,7 @@ const labelFields = [
 
 const cameraFields = [['name', 'name', 'text'], ...baseFields,
   ['fovAlong', 'FOV Y', 0.01], ['fovAcross', 'FOV X', 0.01], ['distance', 'FOV dist', 0.01],
+  ['fovExtension', 'FOV ext m', 0.01],
   ['trigger_anchor', 'trigger at', 'select:off,middle,begin,end'],
   ['trigger_offset', 'trig offset mm', 'mm']];
 
@@ -1495,6 +1514,9 @@ function addCamera() {
   cam.pos = { ...base.pos };
   cam.rot = { ...base.rot };
   cam.size = copySize(base.size);
+  // New cameras start from the standard 1 m footprint and 1.2 m pyramid.
+  cam.distance = 1.0;
+  cam.fovExtension = DEFAULT_FOV_EXTENSION_M;
   config.cameras.push(cam);
   activeCameraId = nextId;
   saveCurrentConfig();
@@ -1731,7 +1753,7 @@ function updateScale() {
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let pointerDown = null;
-const pickIgnore = new Set([camHelper, footprint, fovCenterLine, selectionBox]);
+const pickIgnore = new Set([camHelper, footprint, selectionBox]);
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
   pointerDown = { x: event.clientX, y: event.clientY };
@@ -2093,6 +2115,28 @@ function boxTriggerY(rec, anchor) {
       : flanks.centerY;
 }
 
+// The selected camera's footprint flashes red while a box straddles its trigger
+// line: leading/+Y flank enters first, trailing/-Y flank clears it last. This
+// makes the acquisition moment visible in the 3D view, so camera placement and
+// trigger timing can be tuned by eye.
+function updateFovTriggerFlash() {
+  let active = false;
+  if (sourceMode === 'zenoh' && footprint.visible) {
+    const cam = selectedCamera();
+    const anchor = String(cam.trigger_anchor ?? 'off').trim().toLowerCase();
+    if (['middle', 'begin', 'end'].includes(anchor)) {
+      const line = sensorY() + (Number(cam.trigger_offset) || 0);
+      active = boxes.some((rec) => {
+        const { beginY, endY } = boxFlanks(rec);
+        return Math.max(beginY, endY) >= line && Math.min(beginY, endY) <= line;
+      });
+    }
+  }
+  if (active === fovFlashing) return;
+  fovFlashing = active;
+  footprint.material.color.setHex(active ? FOV_TRIGGER_COLOR : FOV_COLOR);
+}
+
 function checkTriggerCaptures() {
   if (sourceMode !== 'zenoh') return;
   for (const cam of config.cameras) {
@@ -2279,6 +2323,7 @@ function applyLoadedSetup(parsed) {
   }
   replaceConfig(config, source);
   migrateCameraTriggers(config);
+  migrateCameraFovExtension(config);
   migrateSideCameraView(config);
   migrateObjectLabels(config, source);
   const requestedId = Number(parsed?.active_camera_id);
@@ -2451,6 +2496,7 @@ function animate(now) {
   }
 
   camHelper.update();
+  updateFovTriggerFlash();
   controls.update();
   renderer.render(scene, orbitCam);
   checkTriggerCaptures();

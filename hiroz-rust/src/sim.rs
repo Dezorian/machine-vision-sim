@@ -7,6 +7,7 @@ use tokio::select;
 const GRAVITY: f64 = 9.81;
 const FALL_SPIN_RAD_PER_S: f64 = 0.8;
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
+const DEFAULT_FOV_EXTENSION_M: f64 = 1.2;
 
 pub struct SimOptions {
     pub router: String,
@@ -145,6 +146,12 @@ pub async fn run_monitor(opts: MonitorOptions) -> Result<()> {
 // Keep older clients working: the classic camera_* fields always mirror
 // cameras[0], and a config without cameras gets one synthesized from them.
 fn sanitize_cameras(cfg: &mut SceneConfig) {
+    if !cfg.fov_distance.is_finite() || cfg.fov_distance <= 0.0 { cfg.fov_distance = 1.0; }
+    if !cfg.fov_extension_m.is_finite() || cfg.fov_extension_m <= 0.0 {
+        cfg.fov_extension_m = DEFAULT_FOV_EXTENSION_M;
+    }
+    cfg.fov_extension_m = cfg.fov_extension_m.max(cfg.fov_distance);
+
     if cfg.cameras.is_empty() {
         cfg.cameras.push(CameraConfig {
             id: 1,
@@ -155,6 +162,7 @@ fn sanitize_cameras(cfg: &mut SceneConfig) {
             fov_y_m: cfg.fov_y_m,
             fov_x_m: cfg.fov_x_m,
             fov_distance: cfg.fov_distance,
+            fov_extension_m: cfg.fov_extension_m,
             trigger_anchor: "off".to_string(),
             trigger_offset: 0.0,
         });
@@ -182,9 +190,13 @@ fn sanitize_cameras(cfg: &mut SceneConfig) {
             "off".to_string()
         };
         if !cam.trigger_offset.is_finite() { cam.trigger_offset = 0.0; }
-        if cam.fov_distance <= 0.0 { cam.fov_distance = 1.0; }
+        if !cam.fov_distance.is_finite() || cam.fov_distance <= 0.0 { cam.fov_distance = 1.0; }
         if cam.fov_y_m <= 0.0 { cam.fov_y_m = 0.6; }
         if cam.fov_x_m <= 0.0 { cam.fov_x_m = 0.4; }
+        if !cam.fov_extension_m.is_finite() || cam.fov_extension_m <= 0.0 {
+            cam.fov_extension_m = DEFAULT_FOV_EXTENSION_M;
+        }
+        cam.fov_extension_m = cam.fov_extension_m.max(cam.fov_distance);
     }
 
     let primary = cfg.cameras[0].clone();
@@ -194,6 +206,7 @@ fn sanitize_cameras(cfg: &mut SceneConfig) {
     cfg.fov_y_m = primary.fov_y_m;
     cfg.fov_x_m = primary.fov_x_m;
     cfg.fov_distance = primary.fov_distance;
+    cfg.fov_extension_m = primary.fov_extension_m;
 }
 
 fn camera_state(cam: &CameraConfig) -> CameraState {
@@ -204,6 +217,7 @@ fn camera_state(cam: &CameraConfig) -> CameraState {
         fov_y_deg: 2.0 * ((cam.fov_y_m / 2.0) / distance).atan() * RAD_TO_DEG,
         fov_x_deg: 2.0 * ((cam.fov_x_m / 2.0) / distance).atan() * RAD_TO_DEG,
         fov_distance: cam.fov_distance,
+        fov_extension_m: cam.fov_extension_m,
     }
 }
 
@@ -330,6 +344,7 @@ fn default_config(speed: f64, spawn_interval: f64) -> SceneConfig {
         fov_y_m: 0.60,
         fov_x_m: 0.40,
         fov_distance: 1.0,
+        fov_extension_m: DEFAULT_FOV_EXTENSION_M,
         trigger_anchor: "off".to_string(),
         trigger_offset: 0.0,
     };
@@ -344,6 +359,7 @@ fn default_config(speed: f64, spawn_interval: f64) -> SceneConfig {
         fov_y_m: 1.60,
         fov_x_m: 0.60,
         fov_distance: 1.0,
+        fov_extension_m: DEFAULT_FOV_EXTENSION_M,
         // 0.5 m sensor + 1.5 m travel = this camera's Y plane at 2.0 m.
         trigger_anchor: "middle".to_string(),
         trigger_offset: 1.5,
@@ -363,6 +379,7 @@ fn default_config(speed: f64, spawn_interval: f64) -> SceneConfig {
         fov_y_m: top.fov_y_m,
         fov_x_m: top.fov_x_m,
         fov_distance: top.fov_distance,
+        fov_extension_m: top.fov_extension_m,
         cameras,
 
         scale_pose: Vec3 { x: 0.0, y: 2.60, z: 0.01 },

@@ -49,9 +49,13 @@ holding **Reset** for 3 s saves the current values as the new defaults.
 
 Cameras live under the **cameras** group in the sidebar tree. Select one to edit
 its name, pose, FOV, and OCR trigger (`trigger at`, `trig offset mm`); the name
-appears in the tree and PiP dropdown. Use the dropdown above the PiP view to
-switch the live view, or press **+ CAM** (also available as **+ add camera** in
-the tree) to add another camera. CAM 1 looks down from above; CAM 2 looks
+appears in the tree and PiP dropdown. `FOV ext m` sets how far the yellow FOV
+pyramid extends from the camera in metres (default 1.2 m for new cameras); the
+footprint itself stays at `FOV dist` (default 1 m), and the extension is clamped
+to at least that distance. Use the
+dropdown above the PiP view to switch the live view, or press **+ CAM** (also
+available as **+ add camera** in the tree) to add another camera. CAM 1 looks
+down from above; CAM 2 looks
 exactly along **+Y** from box height. CAM 1 has its trigger off; CAM 2 captures
 a box's `middle` 1500 mm after the 500 mm sensor, which puts the box at the
 camera. The `sensor` tree item edits that sensor's Y position in millimetres.
@@ -173,7 +177,7 @@ global visibility only.
 |---|---|
 | `conveyor` | `speed` (m/s) |
 | `sensor` | `sensor Y mm` plus 9 label fields |
-| `camera` | `FOV Y`, `FOV X`, `FOV dist`, `trigger at`, `trig offset mm`, **Delete camera** |
+| `camera` | `FOV Y`, `FOV X`, `FOV dist`, `FOV ext m`, `trigger at`, `trig offset mm`, **Delete camera** |
 | `scale` | 9 label fields |
 | `sink` | 9 label fields |
 | `box:<id>` | size/pose, live weight, centre/flank positions in mm, Δ from sensor, NO signal, **Delete box** |
@@ -296,9 +300,10 @@ platform, or `--- kg` when empty.
 
 ## Visual cues
 
-- Yellow rectangle on the belt: exact camera FOV footprint. Its center line
-  turns red once that camera has captured a trigger, marking where the crop
-  was taken.
+- Yellow rectangle on the belt: exact camera FOV footprint. It flashes red
+  while a box straddles the camera's trigger line (leading flank in, trailing
+  flank out), then returns to yellow. This makes the acquisition moment visible
+  so the camera or trigger offset can be adjusted by eye.
 - Cyan frustum helper: camera frustum in the 3D view.
 - Cyan bounding box: currently selected object.
 - Bottom-right panel: live camera view, including the scale label.

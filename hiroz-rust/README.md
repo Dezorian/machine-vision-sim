@@ -67,8 +67,8 @@ Custom messages live in `src/messages.rs`:
 |---|---|
 | `conveyor_demo/msg/Vec3` | `x`, `y`, `z` |
 | `conveyor_demo/msg/BoxState` | `id`, `pose`, `rot_deg`, `size`, `weight_kg`, `label_side`, `label_seed`, `country_code`, `barcode`, `order_number` |
-| `conveyor_demo/msg/CameraState` | `pose`, `rot_deg`, `fov_y_deg`, `fov_x_deg`, `fov_distance` (for older clients) |
-| `conveyor_demo/msg/CameraConfig` | `id`, `name`, `pose`, `rot_deg`, `size`, `fov_y_m`, `fov_x_m`, `fov_distance`, `trigger_anchor`, `trigger_offset` |
+| `conveyor_demo/msg/CameraState` | `pose`, `rot_deg`, `fov_y_deg`, `fov_x_deg`, `fov_distance`, `fov_extension_m` (for older clients) |
+| `conveyor_demo/msg/CameraConfig` | `id`, `name`, `pose`, `rot_deg`, `size`, `fov_y_m`, `fov_x_m`, `fov_distance`, `fov_extension_m`, `trigger_anchor`, `trigger_offset` |
 | `conveyor_demo/msg/SceneConfig` | conveyor/camera/scale/sink/box poses and sizes, `sensor_y`, `cameras`, FOV footprint, spawner settings, `paused`, `config_seq`, `spawn_seq`, `reset_seq`, `box_overrides`, `despawn_ids` |
 | `conveyor_demo/msg/SceneSnapshot` | `stamp_sec`, `conveyor_speed`, `camera`, `cameras`, `scale_pose`, `scale_kg`, `config`, `boxes` |
 | `conveyor_demo/msg/LabelImage` | `stamp_sec`, `camera_id`, `box_id`, `trigger_anchor`, `trigger_offset`, `trigger_y`, `image_encoding`, `image_width`, `image_height`, `image_b64` |
@@ -80,7 +80,10 @@ ignore stale snapshots until the sim echoes that edit. `spawn_seq` and
 selected box's pose/size edit, and `despawn_ids` asks the sim to remove those
 boxes. `cameras` is the authoritative editable camera
 list; the classic `camera`/`camera_*` fields mirror `cameras[0]`, and a config
-without `cameras` gets one synthesized from those fields. `sensor_y` is the
+without `cameras` gets one synthesized from those fields. `fov_distance` is the
+range at which `fov_y_m`/`fov_x_m` are measured; `fov_extension_m` is the length
+of the drawn FOV pyramid from the camera (default 1.2 m, clamped to at least
+`fov_distance`). `sensor_y` is the
 normally-open box sensor's world Y (default 0.5 m). The default list has
 a top-down camera (id 1, `TOP`) and a side camera (id 2, `SIDE`) looking exactly
 along +Y from box height, with a 1.5 m trigger offset so middle triggers land at

@@ -52,6 +52,7 @@ pub struct CameraState {
     pub fov_y_deg: f64,
     pub fov_x_deg: f64,
     pub fov_distance: f64,
+    pub fov_extension_m: f64,
 }
 
 impl ZMessage for CameraState {
@@ -72,6 +73,9 @@ pub struct CameraConfig {
     pub fov_y_m: f64,
     pub fov_x_m: f64,
     pub fov_distance: f64,
+    // Length of the drawn FOV pyramid from the camera, in metres. The FOV
+    // footprint remains at `fov_distance`.
+    pub fov_extension_m: f64,
     // Sensor-edge trigger for cropped OCR frames: off | middle | begin | end.
     // `begin` is the rising flank (leading/+Y edge), `end` the falling flank
     // (trailing/-Y edge). `trigger_offset` is metres past the sensor.
@@ -104,6 +108,7 @@ pub struct SceneConfig {
     pub fov_y_m: f64,
     pub fov_x_m: f64,
     pub fov_distance: f64,
+    pub fov_extension_m: f64,
     pub cameras: Vec<CameraConfig>,
 
     pub scale_pose: Vec3,
