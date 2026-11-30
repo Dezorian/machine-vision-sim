@@ -9,6 +9,9 @@ const FALL_SPIN_RAD_PER_S: f64 = 0.8;
 const RAD_TO_DEG: f64 = 180.0 / std::f64::consts::PI;
 const DEFAULT_FOV_EXTENSION_M: f64 = 1.2;
 const DEFAULT_SHUTTER_MS: f64 = 10.0;
+const DEFAULT_PIXEL_SIZE_UM: f64 = 3.45;
+// Legacy pixel count used when deriving sensor px from the FOV ratio.
+const LEGACY_SENSOR_PX_Y: u64 = 1200;
 
 pub struct SimOptions {
     pub router: String,
@@ -170,6 +173,10 @@ fn sanitize_cameras(cfg: &mut SceneConfig) {
             trigger_anchor: "off".to_string(),
             trigger_offset: 0.0,
             shutter_ms: cfg.shutter_ms,
+            sensor_name: String::new(),
+            sensor_px_x: 0,
+            sensor_px_y: 0,
+            pixel_size_um: 0.0,
         });
     }
 
@@ -205,6 +212,18 @@ fn sanitize_cameras(cfg: &mut SceneConfig) {
             cam.fov_extension_m = DEFAULT_FOV_EXTENSION_M;
         }
         cam.fov_extension_m = cam.fov_extension_m.max(cam.fov_distance);
+
+        // Sensor pixels: 0 (legacy/absent) derives from the FOV ratio so the
+        // image aspect keeps matching the configured footprint.
+        if cam.sensor_px_x == 0 || cam.sensor_px_y == 0 {
+            let along = cam.fov_y_m.max(0.01);
+            let across = cam.fov_x_m.max(0.01);
+            cam.sensor_px_y = LEGACY_SENSOR_PX_Y;
+            cam.sensor_px_x = (((LEGACY_SENSOR_PX_Y as f64) * across / along).round() as u64).max(1);
+        }
+        if !cam.pixel_size_um.is_finite() || cam.pixel_size_um <= 0.0 {
+            cam.pixel_size_um = DEFAULT_PIXEL_SIZE_UM;
+        }
     }
 
     let primary = cfg.cameras[0].clone();
@@ -358,6 +377,11 @@ fn default_config(speed: f64, spawn_interval: f64) -> SceneConfig {
         trigger_anchor: "off".to_string(),
         trigger_offset: 0.0,
         shutter_ms: DEFAULT_SHUTTER_MS,
+        // Portrait 2:3 format matching the 0.60 (Y) x 0.40 (X) footprint.
+        sensor_name: String::new(),
+        sensor_px_x: 800,
+        sensor_px_y: 1200,
+        pixel_size_um: DEFAULT_PIXEL_SIZE_UM,
     };
     // Exactly along +Y, at box height. The browser captures when a box first
     // enters this camera's frustum, not when it crosses the camera's Y plane.
@@ -375,6 +399,11 @@ fn default_config(speed: f64, spawn_interval: f64) -> SceneConfig {
         trigger_anchor: "middle".to_string(),
         trigger_offset: 1.5,
         shutter_ms: DEFAULT_SHUTTER_MS,
+        // Tall 3:8 format matching the 1.60 (Y) x 0.60 (X) footprint.
+        sensor_name: String::new(),
+        sensor_px_x: 450,
+        sensor_px_y: 1200,
+        pixel_size_um: DEFAULT_PIXEL_SIZE_UM,
     };
     let cameras = vec![top.clone(), side];
 

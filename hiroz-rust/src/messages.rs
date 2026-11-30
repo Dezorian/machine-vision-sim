@@ -85,6 +85,13 @@ pub struct CameraConfig {
     // One-frame shutter time in milliseconds. The high window is placed
     // before/around/after the configured trigger moment per anchor.
     pub shutter_ms: f64,
+    // Sensor format of the images this camera produces. px counts drive the
+    // rendered image resolution; pixel size is carried for reference. The
+    // FOV X/Y ratio always matches sensor_px_x/sensor_px_y.
+    pub sensor_name: String,
+    pub sensor_px_x: u64,
+    pub sensor_px_y: u64,
+    pub pixel_size_um: f64,
 }
 
 impl ZMessage for CameraConfig {
@@ -188,4 +195,52 @@ pub struct LabelImage {
 
 impl ZMessage for LabelImage {
     type Serdes = SerdeCdrSerdes<LabelImage>;
+}
+
+// One OCR detection: a tagged bounding box in image pixels. `tag` is the
+// short label drawn on the viewer overlay: `code` = barcode, `ct` = country,
+// `w` = weight, `ord` = order number, `ocr` = leftover text.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, MessageTypeInfo)]
+#[serde(default)]
+#[ros_msg(type_name = "conveyor_demo/msg/OcrDetection")]
+pub struct OcrDetection {
+    pub tag: String,
+    pub text: String,
+    // Axis-aligned box in the posted crop image's pixel coordinates.
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl ZMessage for OcrDetection {
+    type Serdes = SerdeCdrSerdes<OcrDetection>;
+}
+
+// Parcel recognition result produced by the ONNX OCR service from a label
+// image: printed weight, country, order number and barcode value.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, MessageTypeInfo)]
+#[serde(default)]
+#[ros_msg(type_name = "conveyor_demo/msg/ParcelResult")]
+pub struct ParcelResult {
+    pub stamp_sec: f64,
+    pub recognized_at: f64,
+    pub camera_id: u64,
+    pub box_id: u64,
+    pub order_number: String,
+    pub barcode: String,
+    // Barcode symbology when a real barcode/QR was decoded, empty when the
+    // digits came from OCR.
+    pub barcode_format: String,
+    pub weight_kg: f64,
+    pub country_code: String,
+    pub country_name: String,
+    pub ocr_text: String,
+    pub ocr_engine: String,
+    // Per-detection boxes for the viewer overlay, in crop image pixels.
+    pub detections: Vec<OcrDetection>,
+}
+
+impl ZMessage for ParcelResult {
+    type Serdes = SerdeCdrSerdes<ParcelResult>;
 }

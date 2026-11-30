@@ -106,6 +106,16 @@
       color: #e8f4ff; font: 11px ui-monospace, monospace;
     }
     #sidebar .wide { grid-column: 1 / -1; }
+    #sidebar label.sensorPreset .presetRow { display: flex; gap: 6px; margin-top: 2px; }
+    #sidebar label.sensorPreset input { flex: 1; min-width: 0; }
+    #sidebar button.sensorUpdate {
+      flex: 0 0 30px; padding: 3px 0; cursor: pointer;
+      background: #1c2a36; color: #d7e3ee;
+      border: 1px solid #3a5062; border-radius: 4px;
+      font: 12px ui-monospace, monospace; user-select: none;
+    }
+    #sidebar button.sensorUpdate:hover:not(:disabled) { background: #263a4a; }
+    #sidebar button.sensorUpdate:disabled { opacity: .55; cursor: wait; }
     #sidebar .check { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: #8fa3b5; font-size: 11px; }
     #sidebar .check input { accent-color: #48e0a0; }
     #sidebar .telemetry { white-space: pre-line; margin-top: 8px; color: #48e0a0; font-size: 11px; line-height: 1.5; }
@@ -164,13 +174,35 @@
     #pipWrap .pipControls .seg button.active { background: #24506a; border-color: #64d2ff; color: #fff; font-weight: bold; }
     #pipView { position: relative; width: 320px; height: 213px; }
     #pip { display: block; width: 320px; height: 213px; border: 1px solid #3a5062; border-radius: 4px; }
+    #parcelPanel {
+      width: 320px; box-sizing: border-box; margin-top: 5px; padding: 6px 8px;
+      border: 1px solid #2a3947; border-radius: 6px;
+      background: rgba(10, 15, 20, 0.85);
+      font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #d7e3ee;
+    }
+    #parcelPanel .parcelHeader {
+      display: flex; justify-content: space-between; gap: 8px;
+      color: #ffd54a; letter-spacing: 1px; margin-bottom: 2px;
+    }
+    #parcelPanel .parcelHeader span { color: #6f8292; letter-spacing: 0; }
+    #parcelPanel .row { display: flex; justify-content: space-between; gap: 8px; }
+    #parcelPanel .k { color: #8fa3b5; }
+    #parcelPanel .v { color: #e8f4ff; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #parcelPanel .v.pending { color: #6f8292; }
     #pipTriggerImage, #pipTriggerEmpty {
       position: absolute; inset: 0; display: none;
-      width: 320px; height: 213px;
+      width: 100%; height: 100%;
       border: 1px solid #3a5062; border-radius: 4px;
       box-sizing: border-box;
     }
     #pipTriggerImage { object-fit: contain; background: #05080b; }
+    #pipDetection {
+      position: absolute; inset: 0; display: none;
+      width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    body.pip-trigger.has-trigger-image #pipDetection { display: block; }
     #pipTriggerEmpty {
       align-items: center; justify-content: center;
       background: #05080b; color: #6f8292;
@@ -264,7 +296,15 @@
     <div id="pipView">
       <canvas id="pip" width="320" height="213"></canvas>
       <img id="pipTriggerImage" alt="Latest trigger crop">
+      <canvas id="pipDetection" aria-hidden="true"></canvas>
       <div id="pipTriggerEmpty">No trigger image yet</div>
+    </div>
+    <div id="parcelPanel">
+      <div class="parcelHeader">PARCEL<span id="parcelMeta">waiting…</span></div>
+      <div class="row"><span class="k">order</span><span class="v pending" id="parcelOrder">—</span></div>
+      <div class="row"><span class="k">barcode</span><span class="v pending" id="parcelBarcode">—</span></div>
+      <div class="row"><span class="k">weight</span><span class="v pending" id="parcelWeight">—</span></div>
+      <div class="row"><span class="k">country</span><span class="v pending" id="parcelCountry">—</span></div>
     </div>
   </div>
 

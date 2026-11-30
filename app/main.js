@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { KOWA_SENSORS } from './sensors.js';
 
 const deg = THREE.MathUtils.degToRad;
 const rad = THREE.MathUtils.radToDeg;
@@ -22,6 +23,7 @@ let configRetryTimer = null;
 let lastConfigBody = null;
 
 const pipWrap = document.getElementById('pipWrap');
+const pipView = document.getElementById('pipView');
 const pipCanvas = document.getElementById('pip');
 const pipTriggerImage = document.getElementById('pipTriggerImage');
 const pipLiveButton = document.getElementById('btnPipLive');
@@ -42,6 +44,46 @@ const sceneSize = (s) => ({ x: s.w, y: s.l, z: s.h });
 
 const DEFAULT_FOV_EXTENSION_M = 1.2;
 const DEFAULT_SHUTTER_MS = 10.0;
+const DEFAULT_PIXEL_SIZE_UM = 3.45;
+
+// ---------------------------------------------------------------------------
+// Standard sensor database (Kowa lens calculator).
+// Built-in snapshot in sensors.js; refreshed through the sim bridge, which
+// re-reads the Kowa calculator and caches the result for 24 h.
+// ---------------------------------------------------------------------------
+let sensorDb = KOWA_SENSORS.slice();
+let sensorDbSource = 'built-in';
+
+function sensorByName(name) {
+  const needle = String(name ?? '').trim().toLowerCase();
+  if (!needle) return null;
+  return sensorDb.find((s) => String(s.name).toLowerCase() === needle) || null;
+}
+
+function loadSensorDb() {
+  const stored = readStored(STORAGE_KEYS.sensors);
+  if (Array.isArray(stored?.sensors) && stored.sensors.length > 10) {
+    sensorDb = stored.sensors;
+    sensorDbSource = stored.source || 'cached';
+  }
+}
+
+async function refreshSensorDb(force = true) {
+  if (sourceMode !== 'zenoh') return null;
+  try {
+    const response = await fetch(`${bridgeBase}/sensors${force ? '?refresh=1' : ''}`, { cache: 'no-store' });
+    if (!response.ok) return null;
+    const parsed = await response.json();
+    if (!Array.isArray(parsed?.sensors) || parsed.sensors.length < 10) return null;
+    sensorDb = parsed.sensors;
+    sensorDbSource = parsed.source || 'kowa-lens-calculator';
+    writeStored(STORAGE_KEYS.sensors, parsed);
+    return parsed;
+  } catch (err) {
+    console.warn('[sensors] cannot refresh sensor database', err);
+    return null;
+  }
+}
 
 // Viewer-only label placement, stored on the object the label belongs to.
 // size.l is the label width (local X), size.w its height (local Y).
@@ -53,7 +95,7 @@ function makeLabelConfig(pos, rot, size) {
   };
 }
 
-function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w: 0.14, h: 0.08 }, triggers = {}) {
+function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w: 0.14, h: 0.08 }, triggers = {}, sensor = {}) {
   return {
     id,
     name,
@@ -69,6 +111,12 @@ function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w
     trigger_anchor: triggers.anchor ?? 'off',
     trigger_offset: triggers.offset ?? 0,
     shutterMs: DEFAULT_SHUTTER_MS,
+    // Sensor format of the images this camera produces. The FOV X/Y ratio
+    // always matches sensorPxX/sensorPxY.
+    sensorName: sensor.name ?? '',
+    sensorPxX: Number(sensor.pxX) > 0 ? Math.round(sensor.pxX) : 800,
+    sensorPxY: Number(sensor.pxY) > 0 ? Math.round(sensor.pxY) : 1200,
+    pixelSizeUm: Number(sensor.sizeUm) > 0 ? sensor.sizeUm : DEFAULT_PIXEL_SIZE_UM,
   };
 }
 
@@ -108,13 +156,13 @@ const config = {
   cameras: [
     // Top view: local -Z points down world -Z.
     makeCamera(1, 'TOP', { x: 0, y: 2.0, z: 1.0 }, { x: 0, y: 0, z: 0 }, 0.60, 0.40,
-      undefined, { anchor: 'off', offset: 0 }),
+      undefined, { anchor: 'off', offset: 0 }, { pxX: 800, pxY: 1200 }),
     // Side view: exactly along +Y (local -Z rotated onto world +Y), at box
     // height so labels are inside the frustum. Capture waits until the box
     // enters this view rather than firing at the camera's own Y plane.
     makeCamera(2, 'SIDE', { x: 0, y: 2.0, z: 0.15 }, { x: 90, y: 0, z: 0 }, 1.60, 0.60,
       // Sensor at 0.5 m + 1.5 m travel = the camera's Y plane at 2.0 m.
-      undefined, { anchor: 'middle', offset: 1.5 }),
+      undefined, { anchor: 'middle', offset: 1.5 }, { pxX: 450, pxY: 1200 }),
   ],
   scale: {
     pos: { x: 0, y: 2.60, z: 0.01 },
@@ -162,6 +210,7 @@ const config = {
 const STORAGE_KEYS = {
   current: 'uconsole-scene-demo:current:v1',
   defaults: 'uconsole-scene-demo:defaults:v1',
+  sensors: 'uconsole-scene-demo:sensors:v1',
 };
 
 function cloneConfig(value) {
@@ -269,6 +318,25 @@ function migrateCameraShutter(target) {
   }
 }
 
+// Older setups have no sensor format. Derive the pixel counts from the FOV
+// ratio so the footprint shape is preserved; pixel size falls back to the
+// stock value.
+function migrateCameraSensor(target) {
+  for (const cam of target.cameras || []) {
+    const pxX = Math.round(Number(cam.sensorPxX));
+    const pxY = Math.round(Number(cam.sensorPxY));
+    if (!Number.isFinite(pxX) || pxX <= 0 || !Number.isFinite(pxY) || pxY <= 0) {
+      const along = Math.max(0.01, Number(cam.fovAlong) || 0.01);
+      const across = Math.max(0.01, Number(cam.fovAcross) || 0.01);
+      cam.sensorPxY = 1200;
+      cam.sensorPxX = Math.max(1, Math.round(1200 * across / along));
+    }
+    const sizeUm = Number(cam.pixelSizeUm);
+    cam.pixelSizeUm = Number.isFinite(sizeUm) && sizeUm > 0 ? sizeUm : DEFAULT_PIXEL_SIZE_UM;
+    if (typeof cam.sensorName !== 'string') cam.sensorName = '';
+  }
+}
+
 // Legacy stored SIDE configs had a zero offset from the camera's own Y plane.
 // The new model measures from the 0.5 m sensor, so give those setups the 1.5 m
 // offset that puts a middle-triggered box at the stock SIDE camera.
@@ -339,11 +407,13 @@ const FACTORY_CONFIG = cloneConfig(config);
 let defaults = cloneConfig(FACTORY_CONFIG);
 const storedDefaults = readStored(STORAGE_KEYS.defaults);
 const storedCurrent = readStored(STORAGE_KEYS.current);
+loadSensorDb();
 mergeConfig(defaults, storedDefaults);
 migrateLegacyCamera(defaults, storedDefaults);
 migrateCameraTriggers(defaults);
 migrateCameraFovExtension(defaults);
 migrateCameraShutter(defaults);
+migrateCameraSensor(defaults);
 migrateSideTriggerOffset(defaults);
 migrateSideCameraView(defaults);
 migrateObjectLabels(defaults, storedDefaults);
@@ -353,6 +423,7 @@ migrateLegacyCamera(config, storedCurrent);
 migrateCameraTriggers(config);
 migrateCameraFovExtension(config);
 migrateCameraShutter(config);
+migrateCameraSensor(config);
 migrateSideTriggerOffset(config);
 migrateSideCameraView(config);
 migrateObjectLabels(config, storedCurrent);
@@ -982,7 +1053,7 @@ function applyConfig() {
 
   document.getElementById('speedValue').textContent = `${c.conveyor.speed.toFixed(2)} m/s`;
   document.getElementById('fovValue').textContent =
-    `${cam.fovAlong.toFixed(2)} × ${cam.fovAcross.toFixed(2)} m`;
+    `${cam.fovAlong.toFixed(2)} × ${cam.fovAcross.toFixed(2)} m · ${cam.sensorPxX}×${cam.sensorPxY} px`;
   refreshCameraControls();
   refreshHudControls();
   maybeRefreshTree();
@@ -1023,6 +1094,10 @@ function sceneConfigFromEditor(options = {}) {
       trigger_anchor: String(cam.trigger_anchor ?? 'off'),
       trigger_offset: Number(cam.trigger_offset) || 0,
       shutter_ms: cam.shutterMs,
+      sensor_name: String(cam.sensorName ?? ''),
+      sensor_px_x: Math.round(Number(cam.sensorPxX)) || 0,
+      sensor_px_y: Math.round(Number(cam.sensorPxY)) || 0,
+      pixel_size_um: Number(cam.pixelSizeUm) || 0,
     })),
 
     scale_pose: vec(c.scale.pos),
@@ -1116,6 +1191,70 @@ function applyCameraConfig(cam, wire) {
     ? wire.trigger_offset
     : (Number.isFinite(cam.trigger_offset) ? cam.trigger_offset : 0);
   cam.shutterMs = wire.shutter_ms ?? wire.shutterMs ?? cam.shutterMs;
+  const pxX = Math.round(Number(wire.sensor_px_x));
+  const pxY = Math.round(Number(wire.sensor_px_y));
+  if (Number.isFinite(pxX) && pxX > 0) cam.sensorPxX = pxX;
+  if (Number.isFinite(pxY) && pxY > 0) cam.sensorPxY = pxY;
+  const sizeUm = Number(wire.pixel_size_um);
+  if (Number.isFinite(sizeUm) && sizeUm > 0) cam.pixelSizeUm = sizeUm;
+  if (typeof wire.sensor_name === 'string') cam.sensorName = wire.sensor_name;
+}
+
+// ---------------------------------------------------------------------------
+// Sensor format <-> FOV ratio. The camera always outputs images in its sensor
+// pixel format, so the FOV footprint must keep the same X/Y ratio. Depending
+// on which value was edited, the other dimension follows the pixel ratio.
+// ---------------------------------------------------------------------------
+function normalizeSensorFields(cam) {
+  cam.sensorPxX = Math.max(1, Math.round(Number(cam.sensorPxX) || 1));
+  cam.sensorPxY = Math.max(1, Math.round(Number(cam.sensorPxY) || 1));
+  const sizeUm = Number(cam.pixelSizeUm);
+  cam.pixelSizeUm = Number.isFinite(sizeUm) && sizeUm > 0 ? sizeUm : DEFAULT_PIXEL_SIZE_UM;
+}
+
+function syncCameraFovRatio(cam, keep = 'fovAlong') {
+  normalizeSensorFields(cam);
+  const ratio = cam.sensorPxX / cam.sensorPxY;
+  if (keep === 'fovAcross') {
+    const across = Math.max(0.01, Number(cam.fovAcross) || 0.01);
+    cam.fovAcross = across;
+    cam.fovAlong = Math.max(0.01, across / ratio);
+  } else {
+    const along = Math.max(0.01, Number(cam.fovAlong) || 0.01);
+    cam.fovAlong = along;
+    cam.fovAcross = Math.max(0.01, along * ratio);
+  }
+}
+
+// Update the open camera editor inputs after a ratio sync changed paired values.
+function refreshCameraSectionInputs(cam) {
+  const key = `camera:${cam.id}`;
+  if (selectedKey !== key) return;
+  for (const field of ['fovAlong', 'fovAcross', 'sensorPxX', 'sensorPxY', 'pixelSizeUm', 'sensorName']) {
+    const input = uiRefs[`${key}.${field}`];
+    if (input && document.activeElement !== input) {
+      input.value = field === 'sensorName' ? (cam.sensorName || '') : cam[field];
+    }
+  }
+}
+
+// Camera edits keep the FOV ratio locked to the sensor pixel ratio.
+function onCameraFieldChanged(full = '') {
+  const dot = full.indexOf('.');
+  const key = dot > 0 ? full.slice(0, dot) : full;    // e.g. 'camera:3'
+  const field = dot > 0 ? full.slice(dot + 1) : '';   // e.g. 'fovAlong'
+  const cam = key.startsWith('camera:') ? cameraById(Number(key.slice('camera:'.length))) : null;
+  if (cam) {
+    if (field === 'fovAcross') {
+      syncCameraFovRatio(cam, 'fovAcross');
+    } else if (['sensorPxX', 'sensorPxY', 'fovAlong', 'sensorName'].includes(field)) {
+      syncCameraFovRatio(cam, 'fovAlong');
+    } else if (field === 'pixelSizeUm') {
+      normalizeSensorFields(cam);
+    }
+    refreshCameraSectionInputs(cam);
+  }
+  onConfigChanged(full);
 }
 
 // Update camera objects in place so any open sidebar inputs stay bound to them.
@@ -1274,6 +1413,8 @@ const labelFields = [
 ];
 
 const cameraFields = [['name', 'name', 'text'], ...baseFields,
+  ['sensorName', 'sensor preset', 'sensor'],
+  ['sensorPxX', 'sensor px X', 1], ['sensorPxY', 'sensor px Y', 1], ['pixelSizeUm', 'pixel µm', 0.05],
   ['fovAlong', 'FOV Y', 0.01], ['fovAcross', 'FOV X', 0.01], ['distance', 'FOV dist', 0.01],
   ['fovExtension', 'FOV ext m', 0.01],
   ['trigger_anchor', 'trigger at', 'select:off,middle,begin,end'],
@@ -1333,6 +1474,67 @@ function addSection(sidebar, sectionKey, target, defs, onChange, options = {}) {
         onChange(full);
       });
       wrap.appendChild(input);
+      grid.appendChild(wrap);
+      uiRefs[full] = input;
+    } else if (step === 'sensor') {
+      // Searchable standard-sensor picker backed by the Kowa lens calculator
+      // database. Picking a preset fills pixels/pixel size and re-ratios the
+      // FOV; the update button re-fetches fresh values via the bridge.
+      const wrap = document.createElement('label');
+      wrap.className = 'wide sensorPreset';
+      wrap.textContent = label;
+      const row = document.createElement('div');
+      row.className = 'presetRow';
+      const listId = 'sensorOptions';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.setAttribute('list', listId);
+      input.setAttribute('autocomplete', 'off');
+      input.placeholder = 'search standard sensor…';
+      input.value = getPath(target, path) ?? '';
+      const list = document.createElement('datalist');
+      list.id = listId;
+      for (const sensor of sensorDb) {
+        const option = document.createElement('option');
+        option.value = sensor.name;
+        option.label = `${sensor.pxX}×${sensor.pxY} px · ${sensor.pixelSizeUm} µm · ${sensor.manufacturer}`;
+        list.appendChild(option);
+      }
+      const applySensor = (sensor) => {
+        target.sensorName = sensor.name;
+        target.sensorPxX = Math.round(sensor.pxX);
+        target.sensorPxY = Math.round(sensor.pxY);
+        target.pixelSizeUm = Number(sensor.pixelSizeUm);
+        onChange(full);
+      };
+      input.addEventListener('change', () => {
+        const sensor = sensorByName(input.value);
+        if (!sensor) {
+          input.value = getPath(target, 'sensorName') ?? '';
+          return;
+        }
+        applySensor(sensor);
+      });
+      const updateBtn = document.createElement('button');
+      updateBtn.type = 'button';
+      updateBtn.className = 'sensorUpdate';
+      updateBtn.textContent = '⟳';
+      updateBtn.title = 'Fetch fresh sensor values from the Kowa lens calculator (via the bridge) and re-apply them to this camera';
+      updateBtn.addEventListener('click', async () => {
+        updateBtn.disabled = true;
+        const previous = updateBtn.textContent;
+        updateBtn.textContent = '…';
+        const fresh = await refreshSensorDb(true);
+        const sensor = sensorByName(getPath(target, 'sensorName'));
+        if (sensor) applySensor(sensor);
+        updateBtn.textContent = fresh ? '✓' : '✗';
+        setTimeout(() => {
+          updateBtn.textContent = previous;
+          updateBtn.disabled = false;
+        }, 1200);
+      });
+      row.append(input, updateBtn);
+      wrap.appendChild(row);
       grid.appendChild(wrap);
       uiRefs[full] = input;
     } else if (typeof step === 'string' && step.startsWith('select:')) {
@@ -1622,7 +1824,7 @@ function rebuildSidebar() {
       rebuildSidebar();
       return;
     }
-    addSection(sidebar, selectedKey, cam, cameraFields, onConfigChanged);
+    addSection(sidebar, selectedKey, cam, cameraFields, onCameraFieldChanged);
     addDeleteButton(
       sidebar, 'Delete camera', () => deleteCamera(cam.id),
       config.cameras.length <= 1,
@@ -1827,21 +2029,47 @@ const pipRenderer = new THREE.WebGLRenderer({
   preserveDrawingBuffer: true,
 });
 pipRenderer.setPixelRatio(1);
-pipRenderer.setSize(320, 213, false);
 pipRenderer.outputColorSpace = THREE.SRGBColorSpace;
+
+// The PiP renders at the camera's sensor resolution; the on-screen box keeps
+// the same aspect ratio (fitted into the original 320x213 area), and trigger
+// captures read the full-resolution pixels.
+const PIP_MAX_PX = 8192;
+function setPipSize(cam) {
+  let w = Math.max(16, Math.round(Number(cam.sensorPxX) || 320));
+  let h = Math.max(16, Math.round(Number(cam.sensorPxY) || 213));
+  // GPU limit: scale huge sensors down uniformly so the ratio is kept.
+  if (w > PIP_MAX_PX || h > PIP_MAX_PX) {
+    const scale = Math.min(PIP_MAX_PX / w, PIP_MAX_PX / h);
+    w = Math.max(16, Math.round(w * scale));
+    h = Math.max(16, Math.round(h * scale));
+  }
+  if (pipCanvas.width !== w || pipCanvas.height !== h) {
+    pipRenderer.setSize(w, h, false);
+    const scale = Math.min(320 / w, 213 / h);
+    const dw = Math.max(1, Math.floor(w * scale));
+    const dh = Math.max(1, Math.floor(h * scale));
+    pipView.style.width = `${dw}px`;
+    pipView.style.height = `${dh}px`;
+    pipCanvas.style.width = `${dw}px`;
+    pipCanvas.style.height = `${dh}px`;
+  }
+}
 
 function selectedTriggerImage() {
   return latestLabelImages.get(selectedCamera().id) || null;
 }
 
 function pipTitleText() {
-  const camLabel = cameraLabel(selectedCamera());
+  const cam = selectedCamera();
+  const camLabel = cameraLabel(cam);
+  const format = ` · ${cam.sensorPxX}×${cam.sensorPxY} px`;
   if (pipMode === 'trigger') {
     const entry = selectedTriggerImage();
     if (!entry) return `LATEST TRIGGER · ${camLabel} · no image yet`;
-    return `LATEST TRIGGER · ${camLabel} · box ${entry.payload.box_id}`;
+    return `LATEST TRIGGER · ${camLabel} · box ${entry.payload.box_id}${format}`;
   }
-  return `${camLabel} · live view`;
+  return `${camLabel} · live view${format}`;
 }
 
 function refreshPipModeUI() {
@@ -1869,6 +2097,7 @@ function refreshPipModeUI() {
   const title = document.getElementById('pipTitle');
   const text = pipTitleText();
   if (title && title.textContent !== text) title.textContent = text;
+  updateDetectionOverlay();
 }
 
 function setPipMode(mode) {
@@ -1908,6 +2137,118 @@ async function pollLatestLabelImage() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Parcel recognition results (ONNX OCR service) under the camera view.
+// Results are tracked per camera; only the selected camera's parcel is shown,
+// and its detections are drawn as green boxes on the trigger crop.
+// ---------------------------------------------------------------------------
+const parcelEls = {
+  order: document.getElementById('parcelOrder'),
+  barcode: document.getElementById('parcelBarcode'),
+  weight: document.getElementById('parcelWeight'),
+  country: document.getElementById('parcelCountry'),
+};
+const latestParcels = new Map(); // camera id -> ParcelResult
+const pipDetectionCanvas = document.getElementById('pipDetection');
+const pipDetectionCtx = pipDetectionCanvas.getContext('2d');
+const DETECTION_COLOR = '#48e0a0';
+
+function setParcelField(el, value) {
+  el.textContent = value || '—';
+  el.classList.toggle('pending', !value);
+}
+
+function resetParcelPanel() {
+  for (const el of Object.values(parcelEls)) setParcelField(el, '');
+  const meta = document.getElementById('parcelMeta');
+  if (meta) meta.textContent = 'waiting…';
+}
+
+function renderParcelPanel(parcel) {
+  setParcelField(parcelEls.order, String(parcel.order_number || ''));
+  const barcode = String(parcel.barcode || '');
+  setParcelField(
+    parcelEls.barcode,
+    barcode && parcel.barcode_format ? `${barcode} (${parcel.barcode_format})` : barcode,
+  );
+  setParcelField(
+    parcelEls.weight,
+    Number(parcel.weight_kg) > 0 ? `${Number(parcel.weight_kg).toFixed(1)} kg` : '',
+  );
+  const code = String(parcel.country_code || '');
+  setParcelField(
+    parcelEls.country,
+    code && parcel.country_name ? `${parcel.country_name} (${code})` : code,
+  );
+  const meta = document.getElementById('parcelMeta');
+  if (meta) {
+    meta.textContent = `box ${parcel.box_id} · cam ${parcel.camera_id} · ${parcel.ocr_engine || 'ocr'}`;
+  }
+}
+
+// Green detection boxes with their tag at the top-left corner:
+// code = barcode, ct = country, w = weight, ord = order number, ocr = leftover.
+function updateDetectionOverlay() {
+  const width = pipView.clientWidth || 320;
+  const height = pipView.clientHeight || 213;
+  if (pipDetectionCanvas.width !== width || pipDetectionCanvas.height !== height) {
+    pipDetectionCanvas.width = width;
+    pipDetectionCanvas.height = height;
+  }
+  const ctx = pipDetectionCtx;
+  ctx.clearRect(0, 0, width, height);
+  if (pipMode !== 'trigger') return;
+
+  const cameraId = selectedCamera().id;
+  const entry = latestLabelImages.get(cameraId);
+  const parcel = latestParcels.get(cameraId);
+  if (!entry || !parcel || !Array.isArray(parcel.detections)) return;
+  // The OCR result must belong to the exact crop being displayed.
+  if (Number(parcel.stamp_sec) !== Number(entry.payload.stamp_sec)) return;
+
+  const imgW = Number(entry.payload.image_width) || width;
+  const scale = width / imgW;
+  ctx.lineWidth = 2;
+  ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  for (const det of parcel.detections) {
+    const x = Number(det.x) * scale;
+    const y = Number(det.y) * scale;
+    const w = Number(det.w) * scale;
+    const h = Number(det.h) * scale;
+    if (!Number.isFinite(x + y + w + h) || w <= 0 || h <= 0) continue;
+
+    ctx.strokeStyle = DETECTION_COLOR;
+    ctx.strokeRect(x, y, w, h);
+
+    const tag = String(det.tag || 'ocr');
+    const tagW = ctx.measureText(tag).width + 8;
+    const tagY = y >= 15 ? y - 14 : y + 1;
+    ctx.fillStyle = DETECTION_COLOR;
+    ctx.fillRect(x, tagY, tagW, 13);
+    ctx.fillStyle = '#0b0f14';
+    ctx.fillText(tag, x + 4, tagY + 10);
+  }
+}
+
+async function pollLatestParcel() {
+  if (sourceMode !== 'zenoh') return;
+  const cameraId = selectedCamera().id;
+  try {
+    const response = await fetch(`${bridgeBase}/parcel/latest?camera=${cameraId}`, { cache: 'no-store' });
+    if (!response.ok) return;
+    const parcel = await response.json();
+    const previous = latestParcels.get(cameraId);
+    if (previous && Number(previous.stamp_sec) === Number(parcel.stamp_sec)) return;
+    latestParcels.set(cameraId, parcel);
+    if (selectedCamera().id === cameraId) {
+      renderParcelPanel(parcel);
+      updateDetectionOverlay();
+    }
+  } catch (err) {
+    // The bridge may be offline; the next poll will try again.
+  }
+}
+
 const cropCanvas = document.createElement('canvas');
 const cropCtx = cropCanvas.getContext('2d');
 const fullFrameCanvas = document.createElement('canvas');
@@ -1918,6 +2259,7 @@ function renderPipFor(cam) {
   const hidden = [camHelper, footprint, selectionBox, ...Array.from(cameraRigs.values(), (rig) => rig.group)];
   const wasVisible = hidden.map((obj) => obj.visible);
   hidden.forEach((obj) => { obj.visible = false; });
+  setPipSize(cam);
   configureDemoCam(cam);
   pipRenderer.render(scene, demoCam);
   hidden.forEach((obj, i) => { obj.visible = wasVisible[i]; });
@@ -2053,6 +2395,24 @@ async function postLabelImage(payload) {
   }
 }
 
+// Expand the detected label box to the camera image's aspect ratio (sensor
+// format), centred on the label and always containing it fully. The crop that
+// is published therefore keeps the original image ratio.
+function ratioCropFor(detected, imgW, imgH, ratio) {
+  let w = Math.max(detected.w, detected.h * ratio);
+  let h = w / ratio;
+  if (w > imgW) { w = imgW; h = w / ratio; }
+  if (h > imgH) { h = imgH; w = h * ratio; }
+  // Insurance: never cut into the label itself.
+  w = Math.max(w, Math.min(detected.w, imgW));
+  h = Math.max(h, Math.min(detected.h, imgH));
+  const cx = detected.x + detected.w / 2;
+  const cy = detected.y + detected.h / 2;
+  const x = Math.round(THREE.MathUtils.clamp(cx - w / 2, 0, imgW - w));
+  const y = Math.round(THREE.MathUtils.clamp(cy - h / 2, 0, imgH - h));
+  return { x, y, w: Math.round(w), h: Math.round(h) };
+}
+
 async function captureTrigger(cam, rec, triggerY) {
   const viewingCam = selectedCamera();
   const labelWasVisible = rec.labelMesh?.visible ?? false;
@@ -2071,12 +2431,15 @@ async function captureTrigger(cam, rec, triggerY) {
     const detected = detectLabelBBox(frame, roi);
     if (!detected) return false;
 
-    cropCanvas.width = detected.w;
-    cropCanvas.height = detected.h;
+    const crop = ratioCropFor(
+      detected, pipCanvas.width, pipCanvas.height, pipCanvas.width / pipCanvas.height,
+    );
+    cropCanvas.width = crop.w;
+    cropCanvas.height = crop.h;
     cropCtx.drawImage(
       pipCanvas,
-      detected.x, detected.y, detected.w, detected.h,
-      0, 0, detected.w, detected.h,
+      crop.x, crop.y, crop.w, crop.h,
+      0, 0, crop.w, crop.h,
     );
     const dataUrl = cropCanvas.toDataURL('image/jpeg', 0.86);
     const imageB64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
@@ -2090,8 +2453,8 @@ async function captureTrigger(cam, rec, triggerY) {
       trigger_offset: Number(cam.trigger_offset) || 0,
       trigger_y: triggerY,
       image_encoding: 'jpeg',
-      image_width: detected.w,
-      image_height: detected.h,
+      image_width: crop.w,
+      image_height: crop.h,
       image_b64: imageB64,
     };
   } finally {
@@ -2219,6 +2582,9 @@ function checkTriggerCaptures() {
 document.getElementById('pipCamera').addEventListener('change', (event) => {
   activeCameraId = Number(event.target.value) || firstCamera().id;
   applyConfig();
+  // Parcel results are per camera; reset the panel and fetch this camera's.
+  resetParcelPanel();
+  void pollLatestParcel();
 });
 pipLiveButton.addEventListener('click', () => setPipMode('live'));
 pipTriggerButton.addEventListener('click', () => setPipMode('trigger'));
@@ -2374,6 +2740,8 @@ function applyLoadedSetup(parsed) {
   migrateCameraTriggers(config);
   migrateCameraFovExtension(config);
   migrateCameraShutter(config);
+  migrateCameraSensor(config);
+  migrateSideTriggerOffset(config);
   migrateSideCameraView(config);
   migrateObjectLabels(config, source);
   const requestedId = Number(parsed?.active_camera_id);
@@ -2499,8 +2867,11 @@ if (sourceMode === 'local') {
   updateScale();
 }
 startSceneStream();
+void refreshSensorDb(false); // pick up fresh Kowa values through the bridge
 void pollLatestLabelImage();
 setInterval(pollLatestLabelImage, 1000);
+void pollLatestParcel();
+setInterval(pollLatestParcel, 1000);
 
 function animate(now) {
   requestAnimationFrame(animate);

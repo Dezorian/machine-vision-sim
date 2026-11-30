@@ -317,7 +317,9 @@ platform, or `--- kg` when empty.
   shutter time can be adjusted by eye.
 - Cyan frustum helper: camera frustum in the 3D view.
 - Cyan bounding box: currently selected object.
-- Bottom-right panel: live camera view, including the scale label.
+- Bottom-right panel: live camera view, including the scale label, plus the
+  PARCEL recognition readout (order, barcode, weight, country) from the ONNX
+  OCR service.
 - White side label: weight, country code, barcode, and order number on a box.
 - Green platform + label: weighing scale and current reading.
 - Red translucent bin at the end: sink.
@@ -352,6 +354,34 @@ The Rust side lives in [`hiroz-rust/`](hiroz-rust/README.md). The sim publishes
 which it publishes as `SceneConfig` on `/conveyor/config`. Cropped trigger frames
 arrive at `POST /label_image`, are cached for `GET /label_image/latest`, and are
 published as `LabelImage` on `/conveyor/label_image` for the ROS2 bridge.
+
+## Sensor formats and the Kowa lens calculator
+
+Each camera has a sensor pixel format (`sensor px X/Y` + `pixel size µm`). The
+PiP view, trigger captures, and published crops all use that resolution, and
+the crop keeps the camera image's aspect ratio. The FOV X/Y ratio is locked to
+the sensor pixel ratio: changing pixels or FOV resizes the paired dimension.
+
+The camera editor has a **sensor preset** search box backed by a standard
+sensor database taken from the
+[Kowa lens calculator](https://www.kowa-lenses.com/Industrial-Lenses/Industrial-Lenses/Lens-calculator/)
+(name, pixels, pixel size, sensor mm, image circle). The database ships as
+[`app/sensors.js`](app/sensors.js); the bridge also serves it live at
+`GET /sensors` (refreshed from Kowa every 24 h, `?refresh=1` forces an update).
+The **⟳** button next to the preset re-fetches fresh Kowa values through the
+bridge and re-applies them to the camera.
+
+## Parcel recognition (ONNX OCR)
+
+`docker compose up -d` in `hiroz-rust/` also starts an OCR service
+([`ocr/`](ocr/)) built on ONNX Runtime. It polls the bridge for the latest
+trigger crop, reads it with RapidOCR (PP-OCR models on onnxruntime), decodes
+real 1D barcodes / QR codes with zxing-cpp (falling back to the printed
+digits), and recognises the country from the OCR text (ISO 3166). The parsed
+parcel -- order number, barcode, weight, country -- is shown in the
+**PARCEL** panel under the camera view, and is republished by the bridge:
+`POST /parcel`, `GET /parcel/latest`, Zenoh topic `/conveyor/parcel`
+(`conveyor_demo/msg/ParcelResult`).
 
 The browser never advances boxes itself in the default mode. It renders the
 latest snapshot directly (no interpolation), syncing boxes by `id`, and sends

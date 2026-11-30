@@ -1,5 +1,6 @@
 mod bridge;
 mod messages;
+mod sensors;
 mod sim;
 
 use bridge::BridgeOptions;
@@ -53,6 +54,8 @@ enum Command {
         addr: String,
         #[arg(long, default_value = "/conveyor/label_image")]
         label_topic: String,
+        #[arg(long, default_value = "/conveyor/parcel")]
+        parcel_topic: String,
     },
 }
 
@@ -88,6 +91,7 @@ async fn main() -> Result<()> {
             config_topic,
             addr,
             label_topic,
+            parcel_topic,
         } => {
             bridge::run_bridge(BridgeOptions {
                 router,
@@ -95,6 +99,7 @@ async fn main() -> Result<()> {
                 config_topic,
                 addr,
                 label_topic,
+                parcel_topic,
             })
             .await
         }

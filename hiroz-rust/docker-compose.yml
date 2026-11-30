@@ -19,6 +19,16 @@ services:
     command: bridge
     restart: unless-stopped
 
+  ocr:
+    build: ../ocr
+    container_name: uconsole-hiroz-ocr
+    depends_on:
+      - bridge
+    environment:
+      BRIDGE_URL: http://bridge:8765
+      POLL_SECONDS: "0.2"
+    restart: unless-stopped
+
   app:
     build: .
     profiles: ["tools"]
