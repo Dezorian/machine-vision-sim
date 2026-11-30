@@ -41,8 +41,8 @@ chromium --kiosk --window-size=1280,720 http://localhost:8080
 
 Keyboard shortcuts are active only while the 3D viewer has focus (click the
 canvas first); this keeps `+` and `-` usable in text inputs. With the viewer
-focused: drag to orbit, `+` / `-` or `PageUp` / `PageDown` to zoom (also
-**Zoom +** / **Zoom −** buttons), `Space` to pause, `S` to spawn. Click any object
+focused: drag to orbit, `+` / `-` or `PageUp` / `PageDown` to zoom (also the
+**Zoom** `−` / `+` buttons), `Space` to pause, `S` to spawn. Click any object
 in the 3D view to select and edit it. The vertical **OBJECTS** tab on the right
 edge opens/closes the sidebar. A short **Reset** restores the saved defaults;
 holding **Reset** for 3 s saves the current values as the new defaults.
@@ -77,7 +77,8 @@ defaults, including any extra cameras, and holding **Reset** for 3 s saves the
 full current setup as the new defaults.
 
 The sidebar opens with an **OBJECTS** header; **+ CAM** lives at the top of that
-bar. The PiP view uses a `View` label followed by a LIVE / TRIGGER toggle.
+bar. The PiP view has an unlabelled LIVE / TRIGGER toggle next to the camera
+dropdown.
 
 ### Persistence and multiple browser sessions
 
@@ -150,7 +151,8 @@ The sidebar shows **only the object currently selected**. Its top bar has an
 **OBJECTS** heading and a **+ CAM** button. Click an object in the 3D viewer
 (conveyor, camera, scale, sink, sensor, a box, or one of their labels) to select
 it; the selected object gets a cyan bounding outline. Click empty space to clear
-the selection and show a tree of all objects instead: `conveyor`, `sensor`,
+the selection and switch the objects pane back to the tree of all objects:
+`conveyor`, `sensor`,
 `cameras`, `scale`, `sink`, and a `boxes` group with each live `box:<id>` nested
 under it. Click a tree item to select that object. The tree refreshes
 automatically as boxes spawn and despawn.
@@ -161,10 +163,11 @@ Every section exposes:
 - rotation `RX°`, `RY°`, `RZ°` (degrees)
 - size `L(Y)`, `W(X)`, `H(Z)` (metres)
 
-Sensor, scale, and sink each also own a **label** with its own nine fields:
-`lbl X/Y/Z` (local position), `lbl RX°/RY°/RZ°` (local rotation), and
-`lbl W(X)/H(Y)/depth` (label dimensions). Clicking a label selects its parent
-object. The HUD **Labels** toggle controls global visibility only.
+Sensor, scale, and sink each also own a separate **label** section with the same
+nine-field layout as the object section: `X/Y/Z` (local position),
+`RX°/RY°/RZ°` (local rotation), and `W(X)/H(Y)/depth` (label dimensions).
+Clicking a label selects its parent object. The HUD **Labels** toggle controls
+global visibility only.
 
 | Selection | Extra fields |
 |---|---|
@@ -293,7 +296,9 @@ platform, or `--- kg` when empty.
 
 ## Visual cues
 
-- Yellow rectangle on the belt: exact camera FOV footprint.
+- Yellow rectangle on the belt: exact camera FOV footprint. Its center line
+  turns red once that camera has captured a trigger, marking where the crop
+  was taken.
 - Cyan frustum helper: camera frustum in the 3D view.
 - Cyan bounding box: currently selected object.
 - Bottom-right panel: live camera view, including the scale label.

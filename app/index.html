@@ -40,8 +40,8 @@
     #hud button:hover { background: #263a4a; }
     #hud .ctlRow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
     #hud .ctlLabel { flex: 0 0 56px; color: #8fa3b5; }
-    #hud .seg { display: flex; flex: 1; gap: 4px; }
-    #hud .seg button { flex: 1 1 0; padding: 5px 4px; }
+    #hud .seg { display: flex; flex: 0 0 auto; gap: 4px; }
+    #hud .seg button { flex: 0 0 auto; min-width: 34px; padding: 5px 8px; }
     #hud .seg button.active { background: #24506a; border-color: #64d2ff; color: #fff; font-weight: bold; }
     #hud .iconBtn { font-size: 14px; line-height: 1; display: flex; align-items: center; justify-content: center; }
     #hud .iconBtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -159,7 +159,6 @@
     #pipWrap .pipControls button.iconBtn { flex: 0 0 28px; font-size: 13px; }
     #pipWrap .pipControls button:disabled { opacity: .45; cursor: default; }
     #pipWrap .pipControls button:hover:not(:disabled) { background: #263a4a; }
-    #pipWrap .pipControls .ctlLabel { flex: 0 0 auto; color: #8fa3b5; font-size: 10px; }
     #pipWrap .pipControls .seg { display: flex; flex: 0 0 auto; gap: 3px; }
     #pipWrap .pipControls .seg button { flex: 0 0 48px; }
     #pipWrap .pipControls .seg button.active { background: #24506a; border-color: #64d2ff; color: #fff; font-weight: bold; }
@@ -256,7 +255,6 @@
     <div class="pipTitle" id="pipTitle">CAM 1 · live view</div>
     <div class="pipControls">
       <select id="pipCamera" aria-label="PiP camera"></select>
-      <span class="ctlLabel">View</span>
       <div class="seg">
         <button id="btnPipLive" type="button" aria-pressed="true">LIVE</button>
         <button id="btnPipTrigger" type="button" aria-pressed="false">TRIGGER</button>

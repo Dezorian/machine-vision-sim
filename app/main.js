@@ -783,6 +783,15 @@ const footprint = new THREE.LineLoop(
 );
 scene.add(footprint);
 
+// Center of the selected camera's FOV. Turns red once that camera has captured
+// a trigger, so the acquisition line is obvious in the 3D view.
+const fovCenterLine = new THREE.Line(
+  new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xff4d4d })
+);
+fovCenterLine.visible = false;
+scene.add(fovCenterLine);
+
 // ---------------------------------------------------------------------------
 // Scale + sink + labels
 // ---------------------------------------------------------------------------
@@ -840,6 +849,11 @@ function updateFootprint() {
     center.clone().addScaledVector(right, -hw).addScaledVector(up, hh),
   ];
   footprint.geometry.setFromPoints(pts);
+  fovCenterLine.geometry.setFromPoints([
+    center.clone().addScaledVector(up, -hh),
+    center.clone().addScaledVector(up, hh),
+  ]);
+  fovCenterLine.visible = footprint.visible && latestLabelImages.has(cam.id);
 }
 
 function configureDemoCam(cam) {
@@ -1219,9 +1233,9 @@ const baseFields = [
 ];
 
 const labelFields = [
-  ['label.pos.x', 'lbl X', 0.01], ['label.pos.y', 'lbl Y', 0.01], ['label.pos.z', 'lbl Z', 0.01],
-  ['label.rot.x', 'lbl RX°', 1], ['label.rot.y', 'lbl RY°', 1], ['label.rot.z', 'lbl RZ°', 1],
-  ['label.size.l', 'lbl W(X)', 0.01], ['label.size.w', 'lbl H(Y)', 0.01], ['label.size.h', 'lbl depth', 0.01],
+  ['pos.x', 'X ac', 0.01], ['pos.y', 'Y tr', 0.01], ['pos.z', 'Z up', 0.01],
+  ['rot.x', 'RX°', 1], ['rot.y', 'RY°', 1], ['rot.z', 'RZ°', 1],
+  ['size.l', 'W(X)', 0.01], ['size.w', 'H(Y)', 0.01], ['size.h', 'depth', 0.01],
 ];
 
 const cameraFields = [['name', 'name', 'text'], ...baseFields,
@@ -1231,9 +1245,9 @@ const cameraFields = [['name', 'name', 'text'], ...baseFields,
 
 const fieldDefs = {
   conveyor: [...baseFields, ['speed', 'speed m/s', 0.01]],
-  sensor: [['y', 'sensor Y mm', 'mm'], ...labelFields],
-  scale: [...baseFields, ...labelFields],
-  sink: [...baseFields, ...labelFields],
+  sensor: [['y', 'sensor Y mm', 'mm']],
+  scale: [...baseFields],
+  sink: [...baseFields],
   boxes: [...baseFields,
     ['randomSize', 'random size', null],
     ['min.l', 'min L', 0.01], ['min.w', 'min W', 0.01], ['min.h', 'min H', 0.01],
@@ -1258,17 +1272,18 @@ function setPath(obj, path, value) {
   target[last] = value;
 }
 
-function addSection(sidebar, sectionKey, target, defs, onChange) {
+function addSection(sidebar, sectionKey, target, defs, onChange, options = {}) {
   const sec = document.createElement('div');
   sec.className = 'sec';
   const heading = document.createElement('h3');
-  heading.textContent = sectionKey;
+  heading.textContent = options.heading ?? sectionKey;
   sec.appendChild(heading);
   const grid = document.createElement('div');
   grid.className = 'grid';
+  const prefix = options.prefix ?? sectionKey;
 
   for (const [path, label, step] of defs) {
-    const full = `${sectionKey}.${path}`;
+    const full = `${prefix}.${path}`;
     if (step === 'text') {
       const wrap = document.createElement('label');
       wrap.className = 'wide';
@@ -1598,6 +1613,12 @@ function rebuildSidebar() {
   }
 
   addSection(sidebar, selectedKey, config[selectedKey], fieldDefs[selectedKey], onConfigChanged);
+  if (['sensor', 'scale', 'sink'].includes(selectedKey)) {
+    addSection(
+      sidebar, 'label', config[selectedKey].label, labelFields, onConfigChanged,
+      { heading: 'label', prefix: `${selectedKey}.label` },
+    );
+  }
 }
 
 function maybeRefreshTree() {
@@ -1710,6 +1731,7 @@ function updateScale() {
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let pointerDown = null;
+const pickIgnore = new Set([camHelper, footprint, fovCenterLine, selectionBox]);
 
 renderer.domElement.addEventListener('pointerdown', (event) => {
   pointerDown = { x: event.clientX, y: event.clientY };
@@ -1724,7 +1746,14 @@ renderer.domElement.addEventListener('pointerup', (event) => {
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, orbitCam);
-  const hits = raycaster.intersectObjects(scene.children, true);
+  const hits = raycaster.intersectObjects(scene.children, true).filter((hit) => {
+    let obj = hit.object;
+    while (obj) {
+      if (!obj.visible || pickIgnore.has(obj)) return false;
+      obj = obj.parent;
+    }
+    return true;
+  });
 
   let picked = null;
   for (const hit of hits) {
@@ -1823,6 +1852,7 @@ function setLatestLabelImage(payload) {
   if (previous && Number(previous.payload.stamp_sec) === Number(payload.stamp_sec)) return false;
   latestLabelImages.set(cameraId, { payload, url: dataUrlForLabelImage(payload) });
   refreshPipModeUI();
+  updateFootprint();
   return true;
 }
 
