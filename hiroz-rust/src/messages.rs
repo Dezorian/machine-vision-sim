@@ -53,6 +53,7 @@ pub struct CameraState {
     pub fov_x_deg: f64,
     pub fov_distance: f64,
     pub fov_extension_m: f64,
+    pub shutter_ms: f64,
 }
 
 impl ZMessage for CameraState {
@@ -81,6 +82,9 @@ pub struct CameraConfig {
     // (trailing/-Y edge). `trigger_offset` is metres past the sensor.
     pub trigger_anchor: String,
     pub trigger_offset: f64,
+    // One-frame shutter time in milliseconds. The high window is placed
+    // before/around/after the configured trigger moment per anchor.
+    pub shutter_ms: f64,
 }
 
 impl ZMessage for CameraConfig {
@@ -109,6 +113,7 @@ pub struct SceneConfig {
     pub fov_x_m: f64,
     pub fov_distance: f64,
     pub fov_extension_m: f64,
+    pub shutter_ms: f64,
     pub cameras: Vec<CameraConfig>,
 
     pub scale_pose: Vec3,

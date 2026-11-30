@@ -48,16 +48,16 @@ edge opens/closes the sidebar. A short **Reset** restores the saved defaults;
 holding **Reset** for 3 s saves the current values as the new defaults.
 
 Cameras live under the **cameras** group in the sidebar tree. Select one to edit
-its name, pose, FOV, and OCR trigger (`trigger at`, `trig offset mm`); the name
+its name, pose, FOV, and OCR trigger (`trigger at`, `trig offset mm`, `shutter ms`); the name
 appears in the tree and PiP dropdown. `FOV ext m` sets how far the yellow FOV
 pyramid extends from the camera in metres (default 1.2 m for new cameras); the
 footprint itself stays at `FOV dist` (default 1 m), and the extension is clamped
-to at least that distance. Use the
-dropdown above the PiP view to switch the live view, or press **+ CAM** (also
-available as **+ add camera** in the tree) to add another camera. CAM 1 looks
-down from above; CAM 2 looks
-exactly along **+Y** from box height. CAM 1 has its trigger off; CAM 2 captures
-a box's `middle` 1500 mm after the 500 mm sensor, which puts the box at the
+to at least that distance. `shutter ms` is the one-frame exposure (default 10
+ms; larger values are allowed). Use the dropdown above the PiP view to switch
+the live view, or press **+ CAM** (also available as **+ add camera** in the
+tree) to add another camera. CAM 1 looks down from above; CAM 2 looks exactly
+along **+Y** from box height. CAM 1 has its trigger off; CAM 2 uses a `middle`
+trigger 1500 mm after the 500 mm sensor, putting the box's leading edge at the
 camera. The `sensor` tree item edits that sensor's Y position in millimetres.
 The details panel for a camera or an individual box has a **Delete** button;
 it is disabled for the last remaining camera. Deleting a box publishes a
@@ -177,7 +177,7 @@ global visibility only.
 |---|---|
 | `conveyor` | `speed` (m/s) |
 | `sensor` | `sensor Y mm` plus 9 label fields |
-| `camera` | `FOV Y`, `FOV X`, `FOV dist`, `FOV ext m`, `trigger at`, `trig offset mm`, **Delete camera** |
+| `camera` | `FOV Y`, `FOV X`, `FOV dist`, `FOV ext m`, `trigger at`, `trig offset mm`, `shutter ms`, **Delete camera** |
 | `scale` | 9 label fields |
 | `sink` | 9 label fields |
 | `box:<id>` | size/pose, live weight, centre/flank positions in mm, Δ from sensor, NO signal, **Delete box** |
@@ -212,18 +212,28 @@ A normally-open (NO) sensor sits at the editable `sensor Y mm` position (default
 overlaps that Y plane: from the leading `+Y` edge reaching it until the trailing
 `-Y` edge passes.
 
-Each camera has two trigger fields:
+Each camera has three trigger fields:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `trigger at` | `off`, `middle`, `begin`, `end` | `begin` = rising flank (leading/+Y edge), `end` = falling flank (trailing/−Y edge), `middle` = halfway between the flanks (box centre) |
+| `trigger at` | `off`, `middle`, `begin`, `end` | Selects the box center Y at acquisition and which part of the shutter-high window the moment represents |
 | `trig offset mm` | millimetres | Travel past the sensor before acquisition; the UI shows mm, the wire API keeps metres |
+| `shutter ms` | milliseconds | One-frame exposure (default 10 ms, larger values allowed); the high window lasts `speed × shutter_ms / 1000` metres |
+
+With `T = sensor Y + trig offset` and box length `L`, the acquisition center is:
+
+| `trigger at` | Box center Y | Moment in shutter window |
+|---|---|---|
+| `middle` | `T − L/2` (leading/+Y edge at `T`) | center of the high window |
+| `begin` | `T` (box center at `T`) | start of the high window |
+| `end` | `T + L/2` (trailing/−Y edge at `T`) | end of the high window |
 
 The browser tracks every box's centre and both flank positions in millimetres.
 For the selected box the sidebar shows its centre, leading/trailing edges, Δ
-from the sensor, and live NO signal. A camera fires once when the chosen
-reference point crosses `sensor Y + trig offset`. The default SIDE offset is
-1500 mm, so a middle-triggered box is acquired at y = 2000 mm.
+from the sensor, and live NO signal. A camera fires once when that center
+crosses the configured Y. With the default SIDE offset of 1500 mm and a 0.4 m
+box, `middle` fires at box center y = 1800 mm and the leading edge is at the
+camera (2000 mm).
 
 Acquisition is exact: if the label is not visible/detectable in that frame, the
 box/camera event is consumed and no crop is posted. On a successful trigger the
@@ -243,7 +253,7 @@ The crop contract is:
   "box_id": 7,
   "trigger_anchor": "middle",
   "trigger_offset": 1.5,
-  "trigger_y": 2.0,
+  "trigger_y": 1.8,
   "image_encoding": "jpeg",
   "image_width": 160,
   "image_height": 120,
@@ -252,7 +262,7 @@ The crop contract is:
 ```
 
 `trigger_offset` in the wire/JSON contract is metres (1.5 = 1500 mm in the UI).
-`trigger_y` is the box reference point's world Y at capture, and `stamp_sec` is
+`trigger_y` is the box center's world Y at capture, and `stamp_sec` is
 browser capture time in seconds. `GET /label_image/latest` returns the latest
 crop (or HTTP 404 before the first one). The separate ROS2 package in [`ros2_label_ocr/`](ros2_label_ocr/README.md)
 polls that endpoint, republishes the crop on `/conveyor/label_image`, and passes
@@ -300,10 +310,11 @@ platform, or `--- kg` when empty.
 
 ## Visual cues
 
-- Yellow rectangle on the belt: exact camera FOV footprint. It flashes red
-  while a box straddles the camera's trigger line (leading flank in, trailing
-  flank out), then returns to yellow. This makes the acquisition moment visible
-  so the camera or trigger offset can be adjusted by eye.
+- Yellow rectangle on the belt: exact camera FOV footprint. It flashes red for
+  one shutter frame (`shutter ms` converted to travel distance at the current
+  belt speed) around the configured trigger moment, then returns to yellow.
+  This makes the acquisition moment visible so the camera, trigger offset, or
+  shutter time can be adjusted by eye.
 - Cyan frustum helper: camera frustum in the 3D view.
 - Cyan bounding box: currently selected object.
 - Bottom-right panel: live camera view, including the scale label.

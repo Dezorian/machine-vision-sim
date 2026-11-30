@@ -67,9 +67,9 @@ Custom messages live in `src/messages.rs`:
 |---|---|
 | `conveyor_demo/msg/Vec3` | `x`, `y`, `z` |
 | `conveyor_demo/msg/BoxState` | `id`, `pose`, `rot_deg`, `size`, `weight_kg`, `label_side`, `label_seed`, `country_code`, `barcode`, `order_number` |
-| `conveyor_demo/msg/CameraState` | `pose`, `rot_deg`, `fov_y_deg`, `fov_x_deg`, `fov_distance`, `fov_extension_m` (for older clients) |
-| `conveyor_demo/msg/CameraConfig` | `id`, `name`, `pose`, `rot_deg`, `size`, `fov_y_m`, `fov_x_m`, `fov_distance`, `fov_extension_m`, `trigger_anchor`, `trigger_offset` |
-| `conveyor_demo/msg/SceneConfig` | conveyor/camera/scale/sink/box poses and sizes, `sensor_y`, `cameras`, FOV footprint, spawner settings, `paused`, `config_seq`, `spawn_seq`, `reset_seq`, `box_overrides`, `despawn_ids` |
+| `conveyor_demo/msg/CameraState` | `pose`, `rot_deg`, `fov_y_deg`, `fov_x_deg`, `fov_distance`, `fov_extension_m`, `shutter_ms` (for older clients) |
+| `conveyor_demo/msg/CameraConfig` | `id`, `name`, `pose`, `rot_deg`, `size`, `fov_y_m`, `fov_x_m`, `fov_distance`, `fov_extension_m`, `trigger_anchor`, `trigger_offset`, `shutter_ms` |
+| `conveyor_demo/msg/SceneConfig` | conveyor/camera/scale/sink/box poses and sizes, `sensor_y`, `cameras`, FOV footprint, `shutter_ms`, spawner settings, `paused`, `config_seq`, `spawn_seq`, `reset_seq`, `box_overrides`, `despawn_ids` |
 | `conveyor_demo/msg/SceneSnapshot` | `stamp_sec`, `conveyor_speed`, `camera`, `cameras`, `scale_pose`, `scale_kg`, `config`, `boxes` |
 | `conveyor_demo/msg/LabelImage` | `stamp_sec`, `camera_id`, `box_id`, `trigger_anchor`, `trigger_offset`, `trigger_y`, `image_encoding`, `image_width`, `image_height`, `image_b64` |
 
@@ -83,11 +83,12 @@ list; the classic `camera`/`camera_*` fields mirror `cameras[0]`, and a config
 without `cameras` gets one synthesized from those fields. `fov_distance` is the
 range at which `fov_y_m`/`fov_x_m` are measured; `fov_extension_m` is the length
 of the drawn FOV pyramid from the camera (default 1.2 m, clamped to at least
-`fov_distance`). `sensor_y` is the
-normally-open box sensor's world Y (default 0.5 m). The default list has
-a top-down camera (id 1, `TOP`) and a side camera (id 2, `SIDE`) looking exactly
-along +Y from box height, with a 1.5 m trigger offset so middle triggers land at
-the camera. Names are editable in the sidebar; empty names get a `CAM <id>`
+`fov_distance`). `shutter_ms` is the one-frame exposure (default 10 ms; larger
+values are allowed) used to place the shutter-high window around a trigger.
+`sensor_y` is the normally-open box sensor's world Y (default 0.5 m). The default
+list has a top-down camera (id 1, `TOP`) and a side camera (id 2, `SIDE`) looking
+exactly along +Y from box height, with a 1.5 m trigger offset so middle triggers
+put the leading box edge at the camera. Names are editable in the sidebar; empty names get a `CAM <id>`
 fallback in the sim. The sidebar's Delete controls remove an entry from
 `cameras` or publish a box id in `despawn_ids`; the last camera is protected.
 
@@ -101,16 +102,20 @@ the printed `country_code`, `barcode`, and `order_number`. Without
 generation.
 
 `CameraConfig.trigger_anchor` is sanitised to `off`, `middle`, `begin`, or `end`;
-anything else becomes `off`. `begin` is the rising flank (leading/+Y edge),
-`end` the falling flank (trailing/−Y edge), and `middle` the midpoint between
-them. `trigger_offset` is metres past `sensor_y`; the browser UI presents it in
-millimetres. The browser tracks box centre and flank positions, fires once when
-the selected reference crosses `sensor_y + trigger_offset`, and consumes that
-event even if label detection fails. On success it detects near-white label
-pixels inside the projected label plane and POSTs only that detected crop to
-`POST /label_image`. The bridge caches it in `GET /label_image/latest` and
-publishes it as `LabelImage` on `/conveyor/label_image`; `trigger_y` is the box
-reference point's world Y at capture and `stamp_sec` is browser capture time.
+anything else becomes `off`. With `T = sensor_y + trigger_offset` and box length
+`L`, the acquisition box-center Y is `T - L/2` for `middle` (leading/+Y edge at
+`T`), `T` for `begin` (box center at `T`), and `T + L/2` for `end` (trailing/−Y
+edge at `T`). `shutter_ms` sets the high-window length to
+`speed × shutter_ms / 1000` metres; the configured moment is its center for
+`middle`, start for `begin`, and end for `end`. `trigger_offset` is metres past
+`sensor_y`; the browser UI presents it in millimetres. The browser tracks box
+centre and flank positions, fires once when that center crosses the configured
+Y, and consumes the event even if label detection fails. On success it detects
+near-white label pixels inside the projected label plane and POSTs only that
+detected crop to `POST /label_image`. The bridge caches it in
+`GET /label_image/latest` and publishes it as `LabelImage` on
+`/conveyor/label_image`; `trigger_y` is the box center's world Y at capture and
+`stamp_sec` is browser capture time.
 The full PiP view is web-only and never enters that topic. The separate
 `ros2_label_ocr` package consumes this contract.
 

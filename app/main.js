@@ -41,6 +41,7 @@ const copySize = (s) => ({ l: s.l, w: s.w, h: s.h });
 const sceneSize = (s) => ({ x: s.w, y: s.l, z: s.h });
 
 const DEFAULT_FOV_EXTENSION_M = 1.2;
+const DEFAULT_SHUTTER_MS = 10.0;
 
 // Viewer-only label placement, stored on the object the label belongs to.
 // size.l is the label width (local X), size.w its height (local Y).
@@ -67,6 +68,7 @@ function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w
     fovExtension: DEFAULT_FOV_EXTENSION_M,
     trigger_anchor: triggers.anchor ?? 'off',
     trigger_offset: triggers.offset ?? 0,
+    shutterMs: DEFAULT_SHUTTER_MS,
   };
 }
 
@@ -230,6 +232,7 @@ function migrateLegacyCamera(target, stored) {
     fovAcross: legacy.fovAcross ?? first.fovAcross,
     distance: legacy.distance ?? first.distance,
     fovExtension: legacy.fovExtension ?? legacy.fov_extension_m ?? first.fovExtension,
+    shutterMs: legacy.shutterMs ?? legacy.shutter_ms ?? first.shutterMs,
   };
 }
 
@@ -254,6 +257,15 @@ function migrateCameraFovExtension(target) {
     cam.fovExtension = Number.isFinite(value) && value > 0
       ? Math.max(value, distance)
       : DEFAULT_FOV_EXTENSION_M;
+  }
+}
+
+// Older setups have no shutter time. Use a short 10 ms frame so captures stay
+// sharp; larger values are allowed but are no longer silently assumed.
+function migrateCameraShutter(target) {
+  for (const cam of target.cameras || []) {
+    const value = Number(cam.shutterMs);
+    cam.shutterMs = Number.isFinite(value) && value >= 0 ? value : DEFAULT_SHUTTER_MS;
   }
 }
 
@@ -331,6 +343,7 @@ mergeConfig(defaults, storedDefaults);
 migrateLegacyCamera(defaults, storedDefaults);
 migrateCameraTriggers(defaults);
 migrateCameraFovExtension(defaults);
+migrateCameraShutter(defaults);
 migrateSideTriggerOffset(defaults);
 migrateSideCameraView(defaults);
 migrateObjectLabels(defaults, storedDefaults);
@@ -339,6 +352,7 @@ mergeConfig(config, storedCurrent);
 migrateLegacyCamera(config, storedCurrent);
 migrateCameraTriggers(config);
 migrateCameraFovExtension(config);
+migrateCameraShutter(config);
 migrateSideTriggerOffset(config);
 migrateSideCameraView(config);
 migrateObjectLabels(config, storedCurrent);
@@ -995,6 +1009,7 @@ function sceneConfigFromEditor(options = {}) {
     fov_x_m: primary.fovAcross,
     fov_distance: primary.distance,
     fov_extension_m: primary.fovExtension,
+    shutter_ms: primary.shutterMs,
     cameras: c.cameras.map((cam) => ({
       id: cam.id,
       name: String(cam.name ?? ''),
@@ -1007,6 +1022,7 @@ function sceneConfigFromEditor(options = {}) {
       fov_extension_m: cam.fovExtension,
       trigger_anchor: String(cam.trigger_anchor ?? 'off'),
       trigger_offset: Number(cam.trigger_offset) || 0,
+      shutter_ms: cam.shutterMs,
     })),
 
     scale_pose: vec(c.scale.pos),
@@ -1099,6 +1115,7 @@ function applyCameraConfig(cam, wire) {
   cam.trigger_offset = Number.isFinite(wire.trigger_offset)
     ? wire.trigger_offset
     : (Number.isFinite(cam.trigger_offset) ? cam.trigger_offset : 0);
+  cam.shutterMs = wire.shutter_ms ?? wire.shutterMs ?? cam.shutterMs;
 }
 
 // Update camera objects in place so any open sidebar inputs stay bound to them.
@@ -1260,7 +1277,8 @@ const cameraFields = [['name', 'name', 'text'], ...baseFields,
   ['fovAlong', 'FOV Y', 0.01], ['fovAcross', 'FOV X', 0.01], ['distance', 'FOV dist', 0.01],
   ['fovExtension', 'FOV ext m', 0.01],
   ['trigger_anchor', 'trigger at', 'select:off,middle,begin,end'],
-  ['trigger_offset', 'trig offset mm', 'mm']];
+  ['trigger_offset', 'trig offset mm', 'mm'],
+  ['shutterMs', 'shutter ms', 0.5]];
 
 const fieldDefs = {
   conveyor: [...baseFields, ['speed', 'speed m/s', 0.01]],
@@ -1517,6 +1535,7 @@ function addCamera() {
   // New cameras start from the standard 1 m footprint and 1.2 m pyramid.
   cam.distance = 1.0;
   cam.fovExtension = DEFAULT_FOV_EXTENSION_M;
+  cam.shutterMs = DEFAULT_SHUTTER_MS;
   config.cameras.push(cam);
   activeCameraId = nextId;
   saveCurrentConfig();
@@ -2108,27 +2127,58 @@ function boxSignal(rec) {
   return beginY >= sy && endY <= sy; // NO sensor: high while the box overlaps
 }
 
-function boxTriggerY(rec, anchor) {
-  const flanks = boxFlanks(rec);
-  return anchor === 'begin' ? flanks.beginY
-    : anchor === 'end' ? flanks.endY
-      : flanks.centerY;
+function cameraTriggerAnchor(cam) {
+  return String(cam?.trigger_anchor ?? 'off').trim().toLowerCase();
 }
 
-// The selected camera's footprint flashes red while a box straddles its trigger
-// line: leading/+Y flank enters first, trailing/-Y flank clears it last. This
-// makes the acquisition moment visible in the 3D view, so camera placement and
-// trigger timing can be tuned by eye.
+function isCameraTriggerEnabled(anchor) {
+  return ['middle', 'begin', 'end'].includes(anchor);
+}
+
+// Box-centre Y where the configured trigger moment happens:
+//   middle = sensor high flank + offset - L/2  (leading edge at target)
+//   begin  = sensor high flank + offset       (box centre at target)
+//   end    = sensor lower flank + offset      (trailing edge at target)
+function boxTriggerCenterY(rec, cam, anchor = cameraTriggerAnchor(cam)) {
+  const target = sensorY() + (Number(cam.trigger_offset) || 0);
+  if (anchor === 'middle') return target - rec.l / 2;
+  if (anchor === 'end') return target + rec.l / 2;
+  return target;
+}
+
+// Travel distance covered by one shutter frame at the current belt speed.
+function cameraShutterDistance(cam) {
+  const ms = Number(cam.shutterMs);
+  const shutter = Number.isFinite(ms) && ms >= 0 ? ms : DEFAULT_SHUTTER_MS;
+  return Math.abs(Number(config.conveyor.speed) || 0) * shutter / 1000;
+}
+
+// The configured moment is the start/centre/end of the high window according
+// to the selected trigger anchor.
+function boxTriggerWindow(rec, cam, anchor = cameraTriggerAnchor(cam),
+  centerY = boxTriggerCenterY(rec, cam, anchor)) {
+  const distance = cameraShutterDistance(cam);
+  const direction = (Number(config.conveyor.speed) || 0) >= 0 ? 1 : -1;
+  if (anchor === 'begin') return { start: centerY, end: centerY + direction * distance };
+  if (anchor === 'end') return { start: centerY - direction * distance, end: centerY };
+  return {
+    start: centerY - direction * distance / 2,
+    end: centerY + direction * distance / 2,
+  };
+}
+
+// The selected camera's footprint flashes red for the shutter window, so the
+// exact acquisition moment is visible in the 3D view.
 function updateFovTriggerFlash() {
   let active = false;
   if (sourceMode === 'zenoh' && footprint.visible) {
     const cam = selectedCamera();
-    const anchor = String(cam.trigger_anchor ?? 'off').trim().toLowerCase();
-    if (['middle', 'begin', 'end'].includes(anchor)) {
-      const line = sensorY() + (Number(cam.trigger_offset) || 0);
+    const anchor = cameraTriggerAnchor(cam);
+    if (isCameraTriggerEnabled(anchor)) {
       active = boxes.some((rec) => {
-        const { beginY, endY } = boxFlanks(rec);
-        return Math.max(beginY, endY) >= line && Math.min(beginY, endY) <= line;
+        const { start, end } = boxTriggerWindow(rec, cam, anchor);
+        const y = rec.mesh.position.y;
+        return y >= Math.min(start, end) && y <= Math.max(start, end);
       });
     }
   }
@@ -2140,10 +2190,8 @@ function updateFovTriggerFlash() {
 function checkTriggerCaptures() {
   if (sourceMode !== 'zenoh') return;
   for (const cam of config.cameras) {
-    const anchor = String(cam.trigger_anchor ?? 'off').trim().toLowerCase();
-    if (!['middle', 'begin', 'end'].includes(anchor)) continue;
-    const offset = Number(cam.trigger_offset) || 0;
-    const triggerLineY = sensorY() + offset;
+    const anchor = cameraTriggerAnchor(cam);
+    if (!isCameraTriggerEnabled(anchor)) continue;
 
     for (const rec of boxes) {
       const key = `${cam.id}:${rec.id}`;
@@ -2151,18 +2199,19 @@ function checkTriggerCaptures() {
       if (!rec.triggerPrevY) rec.triggerPrevY = new Map();
 
       const prev = rec.triggerPrevY.get(cam.id);
-      const currentY = boxTriggerY(rec, anchor);
+      const triggerY = boxTriggerCenterY(rec, cam, anchor);
+      const currentY = rec.mesh.position.y;
       const crossed = Number.isFinite(prev?.y)
-        && prev.line === triggerLineY
-        && ((prev.y < triggerLineY && currentY >= triggerLineY)
-          || (prev.y > triggerLineY && currentY <= triggerLineY));
-      rec.triggerPrevY.set(cam.id, { y: currentY, line: triggerLineY });
+        && prev.line === triggerY
+        && ((prev.y < triggerY && currentY >= triggerY)
+          || (prev.y > triggerY && currentY <= triggerY));
+      rec.triggerPrevY.set(cam.id, { y: currentY, line: triggerY });
       if (!crossed) continue;
 
       // Exact acquisition: consume the event here. If the label is not visible
       // in this frame, that box/camera gets no crop (no delayed retry).
       capturedTriggers.add(key);
-      void captureTrigger(cam, rec, currentY);
+      void captureTrigger(cam, rec, triggerY);
     }
   }
 }
@@ -2324,6 +2373,7 @@ function applyLoadedSetup(parsed) {
   replaceConfig(config, source);
   migrateCameraTriggers(config);
   migrateCameraFovExtension(config);
+  migrateCameraShutter(config);
   migrateSideCameraView(config);
   migrateObjectLabels(config, source);
   const requestedId = Number(parsed?.active_camera_id);
