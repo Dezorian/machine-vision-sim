@@ -68,14 +68,39 @@ selected camera's JPEG in a new browser tab. The browser keeps one latest crop
 per camera from its own captures, polls `GET /label_image/latest` once a second,
 and updates immediately after posting its own crop.
 
-The top-left general panel has a `−` / `+` button to collapse or expand it, plus
-**FOV** and **LABELS** buttons to show/hide the camera FOV overlays and all text
-labels (scale, sink, and box shipping labels). Both visibility settings are
-viewer-only and persist in localStorage. A short **Reset** restores all saved
-defaults, including any extra cameras; holding **Reset** for 3 s saves the full
-current setup as the new defaults. **Save Setup** exports the whole editor
-configuration (cameras included) to a JSON file, and **Load Setup** imports it
-again.
+The top-left general panel has a `−` / `+` button to collapse or expand it.
+**Zoom** uses `−` / `+` buttons, **FOV** and **Labels** each use an ON/OFF
+toggle, and **Setup** has two icon buttons: an arrow rising out of a tray to
+load a setup JSON and an arrow pointing down into a tray to save one. The
+FOV/Labels toggles are viewer-only; a short **Reset** restores all saved
+defaults, including any extra cameras, and holding **Reset** for 3 s saves the
+full current setup as the new defaults.
+
+The sidebar opens with an **OBJECTS** header; **+ CAM** lives at the top of that
+bar. The PiP view uses a `View` label followed by a LIVE / TRIGGER toggle.
+
+### Persistence and multiple browser sessions
+
+There are no cookies. The viewer uses `localStorage` with two keys, scoped to
+the browser profile **and origin** (scheme + host + port):
+
+- `uconsole-scene-demo:current:v1` — the editor values saved on every change.
+- `uconsole-scene-demo:defaults:v1` — the snapshot written by a 3 s **Reset**
+  hold and restored by a short **Reset**.
+
+In `zenoh` mode, ordinary edits are also POSTed to the bridge so the Rust sim
+is authoritative; all viewers receive snapshots over SSE. The saved defaults,
+however, are never sent to the sim. A 3 s hold on a laptop therefore only
+updates that laptop's `localStorage`; the uConsole browser cannot see it.
+`http://localhost:8080` and `http://<uconsole-ip>:8080` are also different
+origins, so they do not share storage even in the same browser profile.
+
+A newly opened viewer currently publishes its locally stored config on SSE
+connect. Two sessions can therefore overwrite each other's sim config
+(last publish wins), and there is no cross-client conflict resolution. To move
+a setup between machines today, use the **Setup** JSON export/import buttons.
+A shared server-side defaults endpoint (or making the sim own the defaults)
+would be needed for true multi-session save/reset behavior.
 
 The HUD shows the active `source`: `sim` (default, via the bridge on port 8765),
 `local` (`?source=local`), or `sim offline`.
@@ -103,6 +128,10 @@ All units are metres.
 | Spawn interval | 1.6 s (~0.8 m spacing) |
 | Box size | L(Y) 0.20..0.60, W(X) 0.20..0.60, H(Z) 0.10..0.50 |
 
+The side guide rails run only before the sensor and again after the weighing
+scale. The sensor-to-scale window is deliberately open so the SIDE camera can
+see box sides without rails in the way.
+
 Camera perspective is built from the footprint:
 
 ```js
@@ -117,14 +146,14 @@ camera.
 
 ## Sidebar (selection-based)
 
-The sidebar shows **only the object currently selected**. Click an object in the
-3D viewer (conveyor, camera, scale, sink, a box, or a 3D label) to select it;
-the selected object gets a cyan bounding outline. Click empty space to clear the
-selection and show a tree of all objects instead: `conveyor`, `sensor`, `camera`,
-`scale`, `sink`, a `boxes` group with each live `box:<id>` nested under it, and
-`labels`.
-Click a tree item to select that object. The tree refreshes automatically as
-boxes spawn and despawn.
+The sidebar shows **only the object currently selected**. Its top bar has an
+**OBJECTS** heading and a **+ CAM** button. Click an object in the 3D viewer
+(conveyor, camera, scale, sink, sensor, a box, or one of their labels) to select
+it; the selected object gets a cyan bounding outline. Click empty space to clear
+the selection and show a tree of all objects instead: `conveyor`, `sensor`,
+`cameras`, `scale`, `sink`, and a `boxes` group with each live `box:<id>` nested
+under it. Click a tree item to select that object. The tree refreshes
+automatically as boxes spawn and despawn.
 
 Every section exposes:
 
@@ -132,15 +161,19 @@ Every section exposes:
 - rotation `RX°`, `RY°`, `RZ°` (degrees)
 - size `L(Y)`, `W(X)`, `H(Z)` (metres)
 
+Sensor, scale, and sink each also own a **label** with its own nine fields:
+`lbl X/Y/Z` (local position), `lbl RX°/RY°/RZ°` (local rotation), and
+`lbl W(X)/H(Y)/depth` (label dimensions). Clicking a label selects its parent
+object. The HUD **Labels** toggle controls global visibility only.
+
 | Selection | Extra fields |
 |---|---|
 | `conveyor` | `speed` (m/s) |
-| `sensor` | `sensor Y mm` (editable NO sensor position) |
+| `sensor` | `sensor Y mm` plus 9 label fields |
 | `camera` | `FOV Y`, `FOV X`, `FOV dist`, `trigger at`, `trig offset mm`, **Delete camera** |
-| `scale` | — |
-| `sink` | — |
+| `scale` | 9 label fields |
+| `sink` | 9 label fields |
 | `box:<id>` | size/pose, live weight, centre/flank positions in mm, Δ from sensor, NO signal, **Delete box** |
-| `labels` | `show labels` (show/hide the 3D scale, sink, and box labels) |
 
 The spawner defaults (random size, min/max L/W/H, spawn interval) live in the
 `boxes` object in `app/main.js`; individual boxes are edited by selecting them

@@ -24,7 +24,8 @@ let lastConfigBody = null;
 const pipWrap = document.getElementById('pipWrap');
 const pipCanvas = document.getElementById('pip');
 const pipTriggerImage = document.getElementById('pipTriggerImage');
-const pipModeButton = document.getElementById('btnPipMode');
+const pipLiveButton = document.getElementById('btnPipLive');
+const pipTriggerButton = document.getElementById('btnPipTrigger');
 const pipOpenButton = document.getElementById('btnOpenTrigger');
 const setupFileInput = document.getElementById('setupFileInput');
 let pipMode = 'live';
@@ -38,6 +39,16 @@ const vec = (v) => ({
 const sizeFromVec = (v) => ({ l: vec(v).y, w: vec(v).x, h: vec(v).z });
 const copySize = (s) => ({ l: s.l, w: s.w, h: s.h });
 const sceneSize = (s) => ({ x: s.w, y: s.l, z: s.h });
+
+// Viewer-only label placement, stored on the object the label belongs to.
+// size.l is the label width (local X), size.w its height (local Y).
+function makeLabelConfig(pos, rot, size) {
+  return {
+    pos: { ...vec(pos) },
+    rot: { ...vec(rot) },
+    size: copySize(size),
+  };
+}
 
 function makeCamera(id, name, pos, rot, fovAlong, fovAcross, size = { l: 0.14, w: 0.14, h: 0.08 }, triggers = {}) {
   return {
@@ -81,6 +92,11 @@ const config = {
   // Normally-open box sensor at 500 mm from the conveyor start (world Y = 0.5).
   sensor: {
     y: 0.5,
+    label: makeLabelConfig(
+      { x: 0, y: 0, z: 0.20 },
+      { x: 0, y: 0, z: 0 },
+      { l: 0.55 * 0.55, w: 0.14 * 0.55, h: 1 },
+    ),
   },
   cameras: [
     // Top view: local -Z points down world -Z.
@@ -97,11 +113,21 @@ const config = {
     pos: { x: 0, y: 2.60, z: 0.01 },
     rot: { x: 0, y: 0, z: 0 },
     size: { l: 0.60, w: 0.60, h: 0.02 },
+    label: makeLabelConfig(
+      { x: 0, y: 0, z: 0.42 },
+      { x: 0, y: 0, z: 0 },
+      { l: 0.55, w: 0.14, h: 1 },
+    ),
   },
   sink: {
     pos: { x: 0, y: 4.28, z: -0.25 },
     rot: { x: 0, y: 0, z: 0 },
     size: { l: 0.55, w: 0.72, h: 0.50 },
+    label: makeLabelConfig(
+      { x: 0, y: 0, z: 0.30 },
+      { x: 0, y: 0, z: 0 },
+      { l: 0.55, w: 0.14, h: 1 },
+    ),
   },
   boxes: {
     pos: { x: 0, y: 0.05, z: 0 },
@@ -112,10 +138,8 @@ const config = {
     max: { l: 0.60, w: 0.60, h: 0.50 },
     spawnEvery: 1.6,
   },
+  // Global visibility only; each object owns its own label transform/size.
   labels: {
-    pos: { x: 0, y: 0, z: 0 }, // offset from the parent object
-    rot: { x: 0, y: 0, z: 0 }, // sprite rotation
-    size: { l: 0.55, w: 0.14, h: 1 }, // sprite size from l/w
     show: true,
   },
   fov: {
@@ -249,6 +273,38 @@ function migrateSideCameraView(target) {
   }
 }
 
+// Older setups kept one global label offset/size. Move it onto each object so
+// sensor, sink, and scale labels can be adjusted independently from now on.
+function migrateObjectLabels(target, stored) {
+  const legacy = stored?.labels;
+  for (const key of ['sensor', 'scale', 'sink']) {
+    const obj = target?.[key];
+    if (!isPlainObject(obj)) continue;
+    const fresh = makeLabelConfig(
+      FACTORY_CONFIG[key].label.pos,
+      FACTORY_CONFIG[key].label.rot,
+      FACTORY_CONFIG[key].label.size,
+    );
+    obj.label = isPlainObject(obj.label) ? mergeConfig(fresh, obj.label) : fresh;
+
+    if (!isPlainObject(legacy) || isPlainObject(stored?.[key]?.label)) continue;
+    if (isPlainObject(legacy.pos)) obj.label.pos = { ...vec(legacy.pos) };
+    if (isPlainObject(legacy.rot)) obj.label.rot = { ...vec(legacy.rot) };
+    if (isPlainObject(legacy.size)) {
+      const factor = key === 'sensor' ? 0.55 : 1;
+      const num = (value, fallback) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      };
+      obj.label.size = {
+        l: num(legacy.size.l, fresh.size.l) * factor,
+        w: num(legacy.size.w, fresh.size.w) * factor,
+        h: num(legacy.size.h, fresh.size.h),
+      };
+    }
+  }
+}
+
 const FACTORY_CONFIG = cloneConfig(config);
 let defaults = cloneConfig(FACTORY_CONFIG);
 const storedDefaults = readStored(STORAGE_KEYS.defaults);
@@ -258,12 +314,14 @@ migrateLegacyCamera(defaults, storedDefaults);
 migrateCameraTriggers(defaults);
 migrateSideTriggerOffset(defaults);
 migrateSideCameraView(defaults);
+migrateObjectLabels(defaults, storedDefaults);
 mergeConfig(config, defaults);
 mergeConfig(config, storedCurrent);
 migrateLegacyCamera(config, storedCurrent);
 migrateCameraTriggers(config);
 migrateSideTriggerOffset(config);
 migrateSideCameraView(config);
+migrateObjectLabels(config, storedCurrent);
 
 function saveCurrentConfig() {
   writeStored(STORAGE_KEYS.current, config);
@@ -322,13 +380,16 @@ function refreshHudControls() {
     collapse.setAttribute('aria-expanded', String(!hudCollapsed));
   }
 
-  const fovBtn = document.getElementById('btnToggleFov');
-  const fovText = `FOV: ${config.fov.show ? 'ON' : 'OFF'}`;
-  if (fovBtn && fovBtn.textContent !== fovText) fovBtn.textContent = fovText;
-
-  const labelBtn = document.getElementById('btnToggleLabels');
-  const labelText = `LABELS: ${config.labels.show ? 'ON' : 'OFF'}`;
-  if (labelBtn && labelBtn.textContent !== labelText) labelBtn.textContent = labelText;
+  const setSeg = (onId, offId, isOn) => {
+    for (const [id, active] of [[onId, isOn], [offId, !isOn]]) {
+      const button = document.getElementById(id);
+      if (!button) continue;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  };
+  setSeg('btnFovOn', 'btnFovOff', config.fov.show);
+  setSeg('btnLabelsOn', 'btnLabelsOff', config.labels.show);
 }
 
 // ---------------------------------------------------------------------------
@@ -400,7 +461,7 @@ function makeBox(size, pos, rot, material, edgeMat = null, parent = scene) {
 }
 
 // ---------------------------------------------------------------------------
-// 3D labels (only scale + sink; FOV text label was removed)
+// 3D labels: one each on the sensor, sink, and weighing scale.
 // ---------------------------------------------------------------------------
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -419,9 +480,16 @@ function makeLabel(text, opts = {}) {
   const ctx = canvas.getContext('2d');
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(opts.scaleX ?? 0.55, opts.scaleY ?? 0.14, 1);
+  // A mesh (not a Sprite) so all three local rotation axes are meaningful.
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(unitPlane, material);
+  mesh.renderOrder = 10;
+  mesh.scale.set(opts.scaleX ?? 0.55, opts.scaleY ?? 0.14, 1);
 
   let lastText = null;
   function setText(value) {
@@ -444,9 +512,9 @@ function makeLabel(text, opts = {}) {
     texture.needsUpdate = true;
   }
 
-  sprite.userData.setText = setText;
+  mesh.userData.setText = setText;
   setText(text);
-  return sprite;
+  return mesh;
 }
 
 // ---------------------------------------------------------------------------
@@ -635,10 +703,20 @@ const beltMat = new THREE.MeshStandardMaterial({ map: beltTexture, roughness: 0.
 const belt = makeBox(config.conveyor.size, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, beltMat, null, conveyorGroup);
 
 const frameMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7, metalness: 0.15 });
-const rails = [
-  makeBox({ l: 1, w: 0.04, h: 0.09 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, frameMat, null, conveyorGroup),
-  makeBox({ l: 1, w: 0.04, h: 0.09 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, frameMat, null, conveyorGroup),
-];
+// Two rails per side: before the sensor, then after the weighing scale.
+// The sensor-to-scale gap leaves box sides clear for the SIDE camera.
+const rails = [];
+for (const side of [-1, 1]) {
+  for (const segment of ['beforeSensor', 'afterScale']) {
+    const mesh = makeBox(
+      { l: 1, w: 0.04, h: 0.09 },
+      { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 },
+      frameMat, null, conveyorGroup,
+    );
+    rails.push({ mesh, side, segment });
+  }
+}
 const legs = [];
 for (let i = 0; i < 4; i++) {
   legs.push(makeBox({ l: 0.06, w: 0.06, h: 0.40 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, frameMat, null, conveyorGroup));
@@ -732,10 +810,9 @@ makeBox({ l: 0.02, w: 0.64, h: 0.02 }, { x: 0, y: 0, z: 0.055 }, { x: 0, y: 0, z
 const scaleLabel = makeLabel('--- kg', { border: '#48e0a0', color: '#48e0a0' });
 const sinkLabel = makeLabel('SINK', { border: '#ff6b6b', color: '#ff6b6b' });
 const sensorLabel = makeLabel('SENSOR', { border: '#ff3df2', color: '#ff3df2' });
-scaleLabel.userData.objectKey = 'labels';
-sinkLabel.userData.objectKey = 'labels';
-sensorLabel.userData.objectKey = 'labels';
-scene.add(scaleLabel, sinkLabel);
+// Each label is a child of its object, so clicking it selects that object.
+scaleGroup.add(scaleLabel);
+sinkGroup.add(sinkLabel);
 sensorGroup.add(sensorLabel);
 
 // Selection outline
@@ -787,10 +864,27 @@ function applyConfig() {
   conveyorGroup.rotation.set(deg(c.conveyor.rot.x), deg(c.conveyor.rot.y), deg(c.conveyor.rot.z));
   const cl = c.conveyor.size.l, cw = c.conveyor.size.w, ch = c.conveyor.size.h;
   belt.scale.set(cw, cl, ch);
-  rails.forEach((r, i) => {
-    const sign = i === 0 ? -1 : 1;
-    r.position.set(sign * (cw / 2 + 0.02), 0, ch / 2 + 0.045);
-    r.scale.set(0.04, cl + 0.05, 0.09);
+
+  // Rails are split around the sensor-to-scale window. World Y positions are
+  // converted to conveyor-local Y so rotated conveyors keep the same gap.
+  conveyorGroup.updateMatrixWorld(true);
+  const railMin = -cl / 2 - 0.025;
+  const railMax = cl / 2 + 0.025;
+  const clampRailY = (y) => Math.min(railMax, Math.max(railMin, y));
+  const localRailY = (worldY) => conveyorGroup.worldToLocal(
+    new THREE.Vector3(c.conveyor.pos.x, worldY, c.conveyor.pos.z),
+  ).y;
+  const gapStart = clampRailY(localRailY(c.sensor.y));
+  const scaleNearY = c.scale.pos.y - c.scale.size.l / 2;
+  const gapEnd = Math.max(gapStart, clampRailY(localRailY(scaleNearY)));
+  rails.forEach(({ mesh, side, segment }) => {
+    const start = segment === 'beforeSensor' ? railMin : gapEnd;
+    const end = segment === 'beforeSensor' ? gapStart : railMax;
+    const length = end - start;
+    mesh.visible = length > 0.02;
+    if (!mesh.visible) return;
+    mesh.position.set(side * (cw / 2 + 0.02), (start + end) / 2, ch / 2 + 0.045);
+    mesh.scale.set(0.04, length, 0.09);
   });
   legs.forEach((leg, i) => {
     const sx = i < 2 ? -1 : 1;
@@ -826,27 +920,19 @@ function applyConfig() {
 
   // Box sensor
   sensorGroup.position.set(c.conveyor.pos.x, c.sensor.y, c.conveyor.pos.z);
-  sensorLabel.position.set(0, 0, 0.20);
-  sensorLabel.scale.set(c.labels.size.l * 0.55, c.labels.size.w * 0.55, 1);
   sensorLabel.userData.setText(`SENSOR ${Math.round(c.sensor.y * 1000)} mm`);
 
-  // Labels
-  scaleLabel.visible = c.labels.show;
-  sinkLabel.visible = c.labels.show;
-  scaleLabel.scale.set(c.labels.size.l, c.labels.size.w, 1);
-  sinkLabel.scale.copy(scaleLabel.scale);
-  scaleLabel.position.set(
-    c.scale.pos.x + c.labels.pos.x,
-    c.scale.pos.y + c.labels.pos.y,
-    c.scale.pos.z + c.scale.size.h / 2 + 0.4 + c.labels.pos.z
-  );
-  sinkLabel.position.set(
-    c.sink.pos.x + c.labels.pos.x,
-    c.sink.pos.y + c.labels.pos.y,
-    c.sink.pos.z + c.sink.size.h / 2 + 0.3 + c.labels.pos.z
-  );
-  scaleLabel.material.rotation = deg(c.labels.rot.z);
-  sinkLabel.material.rotation = deg(c.labels.rot.z);
+  // Per-object labels: local transform + size owned by each object.
+  const applyObjectLabel = (mesh, obj) => {
+    const label = obj.label;
+    mesh.visible = c.labels.show;
+    mesh.position.set(label.pos.x, label.pos.y, label.pos.z);
+    mesh.rotation.set(deg(label.rot.x), deg(label.rot.y), deg(label.rot.z));
+    mesh.scale.set(label.size.l, label.size.w, Math.max(0.001, label.size.h));
+  };
+  applyObjectLabel(sensorLabel, c.sensor);
+  applyObjectLabel(scaleLabel, c.scale);
+  applyObjectLabel(sinkLabel, c.sink);
   for (const b of boxes) {
     if (b.labelMesh) b.labelMesh.visible = c.labels.show;
   }
@@ -950,7 +1036,8 @@ function publishConfig(options = {}) {
 }
 
 const VIEWER_ONLY_PREFIXES = ['labels.', 'fov.'];
-const isViewerOnly = (full) => VIEWER_ONLY_PREFIXES.some((prefix) => full.startsWith(prefix));
+const isViewerOnly = (full) => VIEWER_ONLY_PREFIXES.some((prefix) => full.startsWith(prefix))
+  || full.includes('.label.');
 
 function onConfigChanged(full = '') {
   saveCurrentConfig();
@@ -1131,6 +1218,12 @@ const baseFields = [
   ['size.l', 'L(Y)', 0.01], ['size.w', 'W(X)', 0.01], ['size.h', 'H(Z)', 0.01],
 ];
 
+const labelFields = [
+  ['label.pos.x', 'lbl X', 0.01], ['label.pos.y', 'lbl Y', 0.01], ['label.pos.z', 'lbl Z', 0.01],
+  ['label.rot.x', 'lbl RX°', 1], ['label.rot.y', 'lbl RY°', 1], ['label.rot.z', 'lbl RZ°', 1],
+  ['label.size.l', 'lbl W(X)', 0.01], ['label.size.w', 'lbl H(Y)', 0.01], ['label.size.h', 'lbl depth', 0.01],
+];
+
 const cameraFields = [['name', 'name', 'text'], ...baseFields,
   ['fovAlong', 'FOV Y', 0.01], ['fovAcross', 'FOV X', 0.01], ['distance', 'FOV dist', 0.01],
   ['trigger_anchor', 'trigger at', 'select:off,middle,begin,end'],
@@ -1138,15 +1231,14 @@ const cameraFields = [['name', 'name', 'text'], ...baseFields,
 
 const fieldDefs = {
   conveyor: [...baseFields, ['speed', 'speed m/s', 0.01]],
-  sensor: [['y', 'sensor Y mm', 'mm']],
-  scale: [...baseFields],
-  sink: [...baseFields],
+  sensor: [['y', 'sensor Y mm', 'mm'], ...labelFields],
+  scale: [...baseFields, ...labelFields],
+  sink: [...baseFields, ...labelFields],
   boxes: [...baseFields,
     ['randomSize', 'random size', null],
     ['min.l', 'min L', 0.01], ['min.w', 'min W', 0.01], ['min.h', 'min H', 0.01],
     ['max.l', 'max L', 0.01], ['max.w', 'max W', 0.01], ['max.h', 'max H', 0.01],
     ['spawnEvery', 'every s', 0.1]],
-  labels: [...baseFields, ['show', 'show labels', null]],
 };
 
 let selectedKey = null;
@@ -1411,7 +1503,7 @@ function selectByKey(key) {
     selectedObj = rec ? rec.mesh : null;
   } else if (key.startsWith('camera:')) {
     selectedObj = cameraRigs.get(Number(key.slice(7)))?.group || null;
-  } else if (key === 'boxes' || key === 'labels') {
+  } else if (key === 'boxes') {
     selectedObj = null; // pseudo-objects: no 3D outline
   } else {
     selectedObj = scene.children.find((obj) => obj.userData.objectKey === key) || null;
@@ -1433,6 +1525,18 @@ function rebuildSidebar() {
   boxWeightEl = null;
   boxTelemetryEl = null;
 
+  const header = document.createElement('div');
+  header.className = 'objectsHeader';
+  const heading = document.createElement('span');
+  heading.textContent = 'OBJECTS';
+  const addCam = document.createElement('button');
+  addCam.type = 'button';
+  addCam.textContent = '+ CAM';
+  addCam.title = 'Add another camera';
+  addCam.addEventListener('click', addCamera);
+  header.append(heading, addCam);
+  sidebar.appendChild(header);
+
   if (!selectedKey) {
     const tree = document.createElement('div');
     tree.className = 'tree';
@@ -1447,7 +1551,6 @@ function rebuildSidebar() {
     tree.appendChild(makeTreeItem('sink', 'sink'));
     tree.appendChild(makeTreeItem('boxes', 'boxes', true));
     boxes.forEach((b) => tree.appendChild(makeTreeItem(`box:${b.id}`, `box:${b.id}`, false, true)));
-    tree.appendChild(makeTreeItem('labels', 'labels'));
     sidebar.appendChild(tree);
     lastTreeCount = boxes.length;
     lastCameraCount = config.cameras.length;
@@ -1681,11 +1784,13 @@ function refreshPipModeUI() {
   } else if (!url && pipTriggerImage.hasAttribute('src')) {
     pipTriggerImage.removeAttribute('src');
   }
-  if (pipModeButton) {
-    pipModeButton.textContent = pipMode === 'live' ? 'LIVE' : 'TRIGGER';
-    pipModeButton.title = pipMode === 'live'
-      ? 'Show latest trigger image for this camera'
-      : 'Show live camera view';
+  for (const [button, active] of [
+    [pipLiveButton, pipMode === 'live'],
+    [pipTriggerButton, pipMode === 'trigger'],
+  ]) {
+    if (!button) continue;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
   }
   if (pipOpenButton) {
     pipOpenButton.hidden = pipMode !== 'trigger' || !url;
@@ -1992,10 +2097,8 @@ document.getElementById('pipCamera').addEventListener('change', (event) => {
   activeCameraId = Number(event.target.value) || firstCamera().id;
   applyConfig();
 });
-document.getElementById('btnAddCamera').addEventListener('click', addCamera);
-pipModeButton.addEventListener('click', () => {
-  setPipMode(pipMode === 'live' ? 'trigger' : 'live');
-});
+pipLiveButton.addEventListener('click', () => setPipMode('live'));
+pipTriggerButton.addEventListener('click', () => setPipMode('trigger'));
 pipOpenButton.addEventListener('click', () => {
   const entry = pipMode === 'trigger' ? selectedTriggerImage() : null;
   if (entry) window.open(entry.url, '_blank', 'noopener');
@@ -2111,14 +2214,13 @@ btnReset.addEventListener('click', () => {
 // ---------------------------------------------------------------------------
 // External setup JSON: save/load the whole editor config, including cameras.
 // ---------------------------------------------------------------------------
-function flashButton(button, label) {
-  if (!button) return;
-  if (!button.dataset.originalLabel) button.dataset.originalLabel = button.textContent;
-  button.textContent = label;
-  clearTimeout(button._flashTimer);
-  button._flashTimer = setTimeout(() => {
-    button.textContent = button.dataset.originalLabel;
-  }, 1200);
+let setupStatusTimer = null;
+function flashSetupStatus(label) {
+  const status = document.getElementById('setupStatus');
+  if (!status) return;
+  status.textContent = label;
+  clearTimeout(setupStatusTimer);
+  setupStatusTimer = setTimeout(() => { status.textContent = ''; }, 1200);
 }
 
 function saveSetupFile() {
@@ -2148,6 +2250,7 @@ function applyLoadedSetup(parsed) {
   replaceConfig(config, source);
   migrateCameraTriggers(config);
   migrateSideCameraView(config);
+  migrateObjectLabels(config, source);
   const requestedId = Number(parsed?.active_camera_id);
   activeCameraId = cameraById(requestedId) ? requestedId : firstCamera().id;
 
@@ -2165,9 +2268,9 @@ function applyLoadedSetup(parsed) {
   rebuildSidebar();
 }
 
-document.getElementById('btnSaveSetup').addEventListener('click', (event) => {
+document.getElementById('btnSaveSetup').addEventListener('click', () => {
   saveSetupFile();
-  flashButton(event.currentTarget, 'Saved ✓');
+  flashSetupStatus('Saved ✓');
 });
 
 document.getElementById('btnLoadSetup').addEventListener('click', () => setupFileInput.click());
@@ -2177,7 +2280,7 @@ setupFileInput.addEventListener('change', async (event) => {
   if (!file) return;
   try {
     applyLoadedSetup(JSON.parse(await file.text()));
-    flashButton(document.getElementById('btnLoadSetup'), 'Loaded ✓');
+    flashSetupStatus('Loaded ✓');
   } catch (err) {
     console.warn('[setup] cannot load file', err);
     window.alert(`Could not load setup: ${err.message}`);
@@ -2194,14 +2297,17 @@ document.getElementById('btnHudCollapse').addEventListener('click', () => {
   document.body.classList.toggle('hud-collapsed', hudCollapsed);
   refreshHudControls();
 });
-document.getElementById('btnToggleFov').addEventListener('click', () => {
-  config.fov.show = !config.fov.show;
-  onConfigChanged('fov.show');
-});
-document.getElementById('btnToggleLabels').addEventListener('click', () => {
-  config.labels.show = !config.labels.show;
-  onConfigChanged('labels.show');
-});
+const bindViewerToggle = (onId, offId, path) => {
+  for (const [id, value] of [[onId, true], [offId, false]]) {
+    document.getElementById(id).addEventListener('click', () => {
+      if (getPath(config, path) === value) return;
+      setPath(config, path, value);
+      onConfigChanged(path);
+    });
+  }
+};
+bindViewerToggle('btnFovOn', 'btnFovOff', 'fov.show');
+bindViewerToggle('btnLabelsOn', 'btnLabelsOff', 'labels.show');
 
 function isTypingTarget(target) {
   if (!target) return false;

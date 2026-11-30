@@ -38,6 +38,14 @@
       font: inherit; user-select: none;
     }
     #hud button:hover { background: #263a4a; }
+    #hud .ctlRow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    #hud .ctlLabel { flex: 0 0 56px; color: #8fa3b5; }
+    #hud .seg { display: flex; flex: 1; gap: 4px; }
+    #hud .seg button { flex: 1 1 0; padding: 5px 4px; }
+    #hud .seg button.active { background: #24506a; border-color: #64d2ff; color: #fff; font-weight: bold; }
+    #hud .iconBtn { font-size: 14px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+    #hud .iconBtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #hud .setupStatus { flex: 0 0 44px; color: #48e0a0; font-size: 11px; text-align: right; }
     @keyframes resetHoldFill { to { background-size: 100% 100%; } }
     #hud button.holding {
       background-color: #1c2a36;
@@ -108,6 +116,17 @@
     }
     #sidebar button.delete:hover:not(:disabled) { background: #4a252c; color: #ffd0d0; }
     #sidebar button.delete:disabled { opacity: .45; cursor: not-allowed; }
+    #sidebar .objectsHeader {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 10px; color: #ffd54a; font-weight: bold; letter-spacing: 1px;
+    }
+    #sidebar .objectsHeader button {
+      flex: 0 0 auto; padding: 4px 8px; cursor: pointer;
+      background: #1c2a36; color: #d7e3ee;
+      border: 1px solid #3a5062; border-radius: 4px;
+      font: 11px ui-monospace, monospace;
+    }
+    #sidebar .objectsHeader button:hover { background: #263a4a; }
     #sidebar .empty { color: #6f8292; font-size: 11px; line-height: 1.6; padding: 8px; }
     #sidebar .tree { font-size: 11px; }
     #sidebar .tree .item { padding: 4px 6px; border-radius: 4px; cursor: pointer; color: #bcd0e0; }
@@ -140,6 +159,10 @@
     #pipWrap .pipControls button.iconBtn { flex: 0 0 28px; font-size: 13px; }
     #pipWrap .pipControls button:disabled { opacity: .45; cursor: default; }
     #pipWrap .pipControls button:hover:not(:disabled) { background: #263a4a; }
+    #pipWrap .pipControls .ctlLabel { flex: 0 0 auto; color: #8fa3b5; font-size: 10px; }
+    #pipWrap .pipControls .seg { display: flex; flex: 0 0 auto; gap: 3px; }
+    #pipWrap .pipControls .seg button { flex: 0 0 48px; }
+    #pipWrap .pipControls .seg button.active { background: #24506a; border-color: #64d2ff; color: #fff; font-weight: bold; }
     #pipView { position: relative; width: 320px; height: 213px; }
     #pip { display: block; width: 320px; height: 213px; border: 1px solid #3a5062; border-radius: 4px; }
     #pipTriggerImage, #pipTriggerEmpty {
@@ -188,17 +211,38 @@
         <button id="btnSpawn">Spawn</button>
         <button id="btnReset">Reset</button>
       </div>
-      <div class="btns">
-        <button id="btnZoomIn">Zoom +</button>
-        <button id="btnZoomOut">Zoom −</button>
+      <div class="ctlRow">
+        <span class="ctlLabel">Zoom</span>
+        <div class="seg">
+          <button id="btnZoomOut" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="btnZoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
       </div>
-      <div class="btns">
-        <button id="btnToggleFov" type="button">FOV: ON</button>
-        <button id="btnToggleLabels" type="button">LABELS: ON</button>
+      <div class="ctlRow">
+        <span class="ctlLabel">FOV</span>
+        <div class="seg">
+          <button id="btnFovOn" type="button" aria-pressed="true">ON</button>
+          <button id="btnFovOff" type="button" aria-pressed="false">OFF</button>
+        </div>
       </div>
-      <div class="btns">
-        <button id="btnSaveSetup" type="button">Save Setup</button>
-        <button id="btnLoadSetup" type="button">Load Setup</button>
+      <div class="ctlRow">
+        <span class="ctlLabel">Labels</span>
+        <div class="seg">
+          <button id="btnLabelsOn" type="button" aria-pressed="true">ON</button>
+          <button id="btnLabelsOff" type="button" aria-pressed="false">OFF</button>
+        </div>
+      </div>
+      <div class="ctlRow">
+        <span class="ctlLabel">Setup</span>
+        <div class="seg">
+          <button id="btnLoadSetup" class="iconBtn" type="button" title="Load setup JSON" aria-label="Load setup JSON">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 13V3m-4 4 4-4 4 4M4 16v4h16v-4" /></svg>
+          </button>
+          <button id="btnSaveSetup" class="iconBtn" type="button" title="Save setup JSON" aria-label="Save setup JSON">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m-4-4 4 4 4-4M4 17v4h16v-4" /></svg>
+          </button>
+        </div>
+        <span class="setupStatus" id="setupStatus"></span>
       </div>
       <input id="setupFileInput" type="file" accept="application/json,.json" hidden>
       <div class="hint">click viewer = focus · click object = edit · drag = orbit · +/- = zoom (viewer only) · Space = pause · S = spawn · hold Reset 3s = save defaults</div>
@@ -212,8 +256,11 @@
     <div class="pipTitle" id="pipTitle">CAM 1 · live view</div>
     <div class="pipControls">
       <select id="pipCamera" aria-label="PiP camera"></select>
-      <button id="btnAddCamera" type="button">+ CAM</button>
-      <button id="btnPipMode" type="button" title="Toggle between live camera and latest trigger image">LIVE</button>
+      <span class="ctlLabel">View</span>
+      <div class="seg">
+        <button id="btnPipLive" type="button" aria-pressed="true">LIVE</button>
+        <button id="btnPipTrigger" type="button" aria-pressed="false">TRIGGER</button>
+      </div>
       <button id="btnOpenTrigger" class="iconBtn" type="button" title="Open latest trigger image in new tab" aria-label="Open latest trigger image in new tab" hidden>↗</button>
     </div>
     <div id="pipView">
